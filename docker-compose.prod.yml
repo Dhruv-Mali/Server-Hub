@@ -1,0 +1,136 @@
+name: serverhub-prod
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: serverhub
+      POSTGRES_USER: serverhub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U serverhub -d serverhub']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes']
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  vault:
+    image: hashicorp/vault:1.18
+    restart: unless-stopped
+    command: ['server', '-config=/vault/config/vault.hcl']
+    volumes:
+      - ./infra/vault/vault.hcl:/vault/config/vault.hcl:ro
+      - vault-file:/vault/file
+    cap_add:
+      - IPC_LOCK
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --web.enable-lifecycle
+      - --web.enable-remote-write-receiver
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/prometheus/rules.yml:/etc/prometheus/rules.yml:ro
+      - prometheus-data:/prometheus
+
+  api:
+    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER is required}/serverhub-api:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    env_file:
+      - path: .env.production
+        required: false
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      AGENT_MTLS_PORT: 3443
+      SERVERHUB_SERVICE_ROLE: all
+      DATABASE_URL: postgres://serverhub:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/serverhub
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      VAULT_ADDR: http://vault:8200
+      PROMETHEUS_URL: http://prometheus:9090
+      TRUST_PROXY: 'true'
+      CSRF_ENABLED: 'true'
+      TMPDIR: /tmp/serverhub-work
+      ANSIBLE_RUNNER_IMAGE: ghcr.io/${GHCR_OWNER}/serverhub-ansible-runner:${IMAGE_TAG:-latest}
+    ports:
+      - '${API_BIND_PORT:-127.0.0.1:3001}:3001'
+      - '3443:3443'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /tmp/serverhub-work:/tmp/serverhub-work
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      vault:
+        condition: service_started
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3001/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  worker:
+    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER is required}/serverhub-worker:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    env_file:
+      - path: .env.production
+        required: false
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://serverhub:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/serverhub
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      VAULT_ADDR: http://vault:8200
+      API_URL: http://api:3001
+    depends_on:
+      api:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  web:
+    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER is required}/serverhub-web:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+    ports:
+      - '${WEB_BIND_PORT:-127.0.0.1:3000}:3000'
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  redis-data:
+  vault-file:
+  prometheus-data:

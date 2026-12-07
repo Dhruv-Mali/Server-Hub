@@ -9,6 +9,8 @@ COPY packages/shared/package.json ./packages/shared/package.json
 RUN pnpm install --frozen-lockfile=false
 
 FROM deps AS build
+ARG NEXT_PUBLIC_API_URL=http://localhost:3001
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 COPY apps/web ./apps/web
 COPY packages/shared ./packages/shared
 RUN pnpm --filter @serverhub/shared build && pnpm --filter @serverhub/web build

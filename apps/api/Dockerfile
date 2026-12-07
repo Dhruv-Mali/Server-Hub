@@ -22,10 +22,11 @@ RUN pnpm install --frozen-lockfile=false
 RUN pnpm --filter @serverhub/shared build && pnpm --filter @serverhub/api build
 
 FROM base AS runtime
-RUN apk add --no-cache openssh-client
+RUN apk add --no-cache openssh-client docker-cli
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/packages/shared ./packages/shared
 COPY --from=build /app/apps/api ./apps/api
+COPY prisma ./prisma
 COPY scripts ./scripts
 COPY --from=agent-build /src/agent/dist ./agent/dist
 WORKDIR /app/apps/api

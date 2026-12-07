@@ -1,0 +1,170 @@
+name: CD Deploy to Production Server
+
+on:
+  workflow_run:
+    workflows: ['CI and Security Scan']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      deploy_dir:
+        description: 'Target directory on production server'
+        required: false
+        default: '/opt/serverhub'
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  build-and-push:
+    name: Build & Push Production Images
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+      ghcr_owner: ${{ steps.meta.outputs.ghcr_owner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: api
+            dockerfile: apps/api/Dockerfile
+            context: .
+          - name: worker
+            dockerfile: apps/worker/Dockerfile
+            context: .
+          - name: web
+            dockerfile: apps/web/Dockerfile
+            context: .
+          - name: ansible-runner
+            dockerfile: infra/ansible/Dockerfile
+            context: infra/ansible
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Compute image metadata
+        id: meta
+        run: |
+          TAG="${{ github.event.workflow_run.head_sha || github.sha }}"
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "image_tag=${TAG:0:12}" >> "$GITHUB_OUTPUT"
+          echo "ghcr_owner=${OWNER}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push ${{ matrix.name }} image
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          push: true
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+          build-args: |
+            NEXT_PUBLIC_API_URL=${{ vars.NEXT_PUBLIC_API_URL || secrets.NEXT_PUBLIC_API_URL || 'http://localhost:3001' }}
+          tags: |
+            ghcr.io/${{ steps.meta.outputs.ghcr_owner }}/serverhub-${{ matrix.name }}:${{ steps.meta.outputs.image_tag }}
+            ghcr.io/${{ steps.meta.outputs.ghcr_owner }}/serverhub-${{ matrix.name }}:latest
+
+  deploy-server:
+    name: Deploy to Production Linux Server
+    needs: [build-and-push]
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Prepare SSH key
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "${{ secrets.PROD_SSH_KEY }}" > ~/.ssh/prod_key
+          chmod 600 ~/.ssh/prod_key
+          ssh-keyscan -p "${{ secrets.PROD_PORT || '22' }}" -H "${{ secrets.PROD_HOST }}" >> ~/.ssh/known_hosts
+
+      - name: Upload production compose and infra configs
+        env:
+          DEPLOY_DIR: ${{ github.event.inputs.deploy_dir || '/opt/serverhub' }}
+          SSH_PORT: ${{ secrets.PROD_PORT || '22' }}
+        run: |
+          ssh -i ~/.ssh/prod_key -p "$SSH_PORT" "${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}" \
+            "mkdir -p '$DEPLOY_DIR/infra'"
+          scp -i ~/.ssh/prod_key -P "$SSH_PORT" docker-compose.prod.yml \
+            "${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}:$DEPLOY_DIR/docker-compose.prod.yml"
+          scp -i ~/.ssh/prod_key -P "$SSH_PORT" -r infra/prometheus infra/vault \
+            "${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}:$DEPLOY_DIR/infra/"
+
+      - name: Pull images, migrate database, and restart services
+        env:
+          DEPLOY_DIR: ${{ github.event.inputs.deploy_dir || '/opt/serverhub' }}
+          SSH_PORT: ${{ secrets.PROD_PORT || '22' }}
+          IMAGE_TAG: ${{ needs.build-and-push.outputs.image_tag }}
+          GHCR_OWNER: ${{ needs.build-and-push.outputs.ghcr_owner }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | ssh -i ~/.ssh/prod_key -p "$SSH_PORT" "${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}" \
+            "docker login ghcr.io -u '$GHCR_USER' --password-stdin"
+
+          ssh -i ~/.ssh/prod_key -p "$SSH_PORT" "${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}" \
+            "DEPLOY_DIR='$DEPLOY_DIR' IMAGE_TAG='$IMAGE_TAG' GHCR_OWNER='$GHCR_OWNER' bash -s" <<'EOF'
+          set -euo pipefail
+          cd "$DEPLOY_DIR"
+
+          if [ ! -f .env.production ]; then
+            echo "ERROR: $DEPLOY_DIR/.env.production is missing on server." >&2
+            exit 1
+          fi
+
+          export GHCR_OWNER IMAGE_TAG
+          mkdir -p /tmp/serverhub-work
+
+          docker compose --env-file .env.production -f docker-compose.prod.yml pull
+          docker pull "ghcr.io/${GHCR_OWNER}/serverhub-ansible-runner:${IMAGE_TAG}"
+
+          docker compose --env-file .env.production -f docker-compose.prod.yml up -d postgres redis vault prometheus
+
+          # Wait for Postgres readiness, then apply idempotent SQL migrations
+          for i in $(seq 1 30); do
+            if docker compose --env-file .env.production -f docker-compose.prod.yml exec -T postgres pg_isready -U serverhub -d serverhub >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+
+          docker compose --env-file .env.production -f docker-compose.prod.yml run --rm --no-deps api \
+            sh -c 'cd /app && node prisma/scripts/migrate.mjs up'
+
+          docker compose --env-file .env.production -f docker-compose.prod.yml up -d --remove-orphans api worker web
+
+          # Verify health endpoints after rollout
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3001/ready >/dev/null && curl -fsS http://127.0.0.1:3000/ >/dev/null; then
+              echo "Production rollout verified healthy at tag ${IMAGE_TAG}."
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "ERROR: Services did not become healthy after deployment." >&2
+          docker compose --env-file .env.production -f docker-compose.prod.yml ps
+          exit 1
+          EOF
