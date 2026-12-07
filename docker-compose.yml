@@ -1,0 +1,182 @@
+name: serverhub
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: serverhub
+      POSTGRES_USER: serverhub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-serverhub-dev-password}
+    ports:
+      - '${POSTGRES_PORT:-5432}:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U serverhub -d serverhub']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '6379:6379'
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --web.enable-lifecycle
+      - --web.enable-remote-write-receiver
+    ports:
+      - '9090:9090'
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/prometheus/rules.yml:/etc/prometheus/rules.yml:ro
+
+  vault:
+    image: hashicorp/vault:1.18
+    command: ['server', '-dev']
+    environment:
+      VAULT_DEV_ROOT_TOKEN_ID: ${VAULT_DEV_ROOT_TOKEN_ID:-serverhub-dev-root}
+      VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+    ports:
+      - '8200:8200'
+    cap_add:
+      - IPC_LOCK
+
+  ssh-key-init:
+    image: alpine:3.20
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        apk add --no-cache openssh-client >/dev/null
+        if [ ! -f /keys/id_ed25519 ]; then
+          ssh-keygen -q -t ed25519 -N '' -f /keys/id_ed25519
+        fi
+        chmod 755 /keys
+        chmod 600 /keys/id_ed25519
+        chmod 644 /keys/id_ed25519.pub
+    volumes:
+      - ssh-test-keys:/keys
+
+  ubuntu-target:
+    build:
+      context: ./infra/targets/ubuntu
+    hostname: ubuntu-target
+    ports:
+      - '2222:22'
+    volumes:
+      - ssh-test-keys:/keys:ro
+    depends_on:
+      ssh-key-init:
+        condition: service_completed_successfully
+
+  rocky-target:
+    build:
+      context: ./infra/targets/rocky
+    hostname: rocky-target
+    ports:
+      - '2223:22'
+    volumes:
+      - ssh-test-keys:/keys:ro
+    depends_on:
+      ssh-key-init:
+        condition: service_completed_successfully
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      NODE_ENV: development
+      PORT: 3001
+      DATABASE_URL: postgres://serverhub:${POSTGRES_PASSWORD:-serverhub-dev-password}@postgres:5432/serverhub
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: ${VAULT_DEV_ROOT_TOKEN_ID:-serverhub-dev-root}
+      SUPER_ADMIN_PASSWORD: ${SUPER_ADMIN_PASSWORD:-ChangeMe123!}
+      SUPER_ADMIN_EMAIL: ${SUPER_ADMIN_EMAIL:-admin@serverhub.local}
+      INTERNAL_POLL_TOKEN: ${INTERNAL_POLL_TOKEN:-development-internal-poll-token}
+      VAULT_TRANSIT_KEY: ${VAULT_TRANSIT_KEY:-serverhub-credentials}
+      CREDENTIAL_ROTATION_INTERVAL_SECONDS: ${CREDENTIAL_ROTATION_INTERVAL_SECONDS:-86400}
+      SSH_CONNECTION_TIMEOUT_MS: ${SSH_CONNECTION_TIMEOUT_MS:-10000}
+      AGENT_MTLS_PORT: ${AGENT_MTLS_PORT:-3443}
+      PROMETHEUS_URL: http://prometheus:9090
+      AGENT_OFFLINE_MISSED_INTERVALS: ${AGENT_OFFLINE_MISSED_INTERVALS:-3}
+    ports:
+      - '3001:3001'
+      - '3443:3443'
+    volumes:
+      - ssh-test-keys:/run/serverhub/ssh:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      vault:
+        condition: service_started
+      ssh-key-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3001/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  worker:
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile
+    environment:
+      NODE_ENV: development
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      API_URL: http://api:3001
+      DATABASE_URL: postgres://serverhub:${POSTGRES_PASSWORD:-serverhub-dev-password}@postgres:5432/serverhub
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: ${VAULT_DEV_ROOT_TOKEN_ID:-serverhub-dev-root}
+      VAULT_TRANSIT_KEY: ${VAULT_TRANSIT_KEY:-serverhub-credentials}
+      SSH_POLL_TIMEOUT_MS: ${SSH_POLL_TIMEOUT_MS:-10000}
+      SSH_OFFLINE_FAILURE_THRESHOLD: ${SSH_OFFLINE_FAILURE_THRESHOLD:-3}
+      SSH_POLL_INTERVAL_SECONDS: ${SSH_POLL_INTERVAL_SECONDS:-30}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      vault:
+        condition: service_started
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:3001
+    ports:
+      - '3000:3000'
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  redis-data:
+  ssh-test-keys:

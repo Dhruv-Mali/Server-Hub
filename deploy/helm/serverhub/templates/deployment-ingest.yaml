@@ -1,0 +1,74 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "serverhub.fullname" . }}-ingest
+  labels:
+    {{- include "serverhub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ingest
+spec:
+  replicas: {{ .Values.deployments.ingest.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: ingest
+  template:
+    metadata:
+      labels:
+        {{- include "serverhub.labels" . | nindent 8 }}
+        app.kubernetes.io/component: ingest
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ingest
+          image: "{{ .Values.images.api.repository }}:{{ .Values.images.api.tag }}"
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "serverhub.fullname" . }}-config
+            - secretRef:
+                name: {{ include "serverhub.secretName" . }}
+          env:
+            - name: SERVERHUB_SERVICE_ROLE
+              value: "ingest"
+            - name: PORT
+              value: {{ .Values.deployments.ingest.healthPort | quote }}
+            - name: AGENT_MTLS_PORT
+              value: {{ .Values.deployments.ingest.mtlsPort | quote }}
+          ports:
+            - name: health
+              containerPort: {{ .Values.deployments.ingest.healthPort }}
+            - name: mtls
+              containerPort: {{ .Values.deployments.ingest.mtlsPort }}
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: health
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: health
+          resources:
+            {{- toYaml .Values.deployments.ingest.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "serverhub.fullname" . }}-ingest
+spec:
+  type: LoadBalancer
+  selector:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: ingest
+  ports:
+    - name: mtls
+      port: {{ .Values.deployments.ingest.mtlsPort }}
+      targetPort: mtls

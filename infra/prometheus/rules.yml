@@ -1,0 +1,60 @@
+groups:
+  - name: serverhub_rollup_1m
+    interval: 1m
+    rules:
+      - record: serverhub:cpu_usage_percent:avg_1m
+        expr: avg_over_time(serverhub_cpu_usage_percent[1m])
+      - record: serverhub:memory_used_percent:avg_1m
+        expr: avg_over_time(serverhub_memory_used_percent[1m])
+      - record: serverhub:disk_used_percent:avg_1m
+        expr: avg_over_time(serverhub_disk_used_percent{mountpoint="/"}[1m])
+      - record: serverhub:load_1:avg_1m
+        expr: avg_over_time(serverhub_load_1[1m])
+      - record: serverhub:network_rx_bytes_per_sec:avg_1m
+        expr: sum by (tenant_id, server_id) (avg_over_time(serverhub_network_rx_bytes_per_sec[1m]))
+      - record: serverhub:network_tx_bytes_per_sec:avg_1m
+        expr: sum by (tenant_id, server_id) (avg_over_time(serverhub_network_tx_bytes_per_sec[1m]))
+      - record: serverhub:disk_read_bytes_per_sec:avg_1m
+        expr: sum by (tenant_id, server_id) (avg_over_time(serverhub_disk_read_bytes_per_sec[1m]))
+      - record: serverhub:disk_write_bytes_per_sec:avg_1m
+        expr: sum by (tenant_id, server_id) (avg_over_time(serverhub_disk_write_bytes_per_sec[1m]))
+
+  - name: serverhub_rollup_5m
+    interval: 5m
+    rules:
+      - record: serverhub:cpu_usage_percent:avg_5m
+        expr: avg_over_time(serverhub_cpu_usage_percent[5m])
+      - record: serverhub:memory_used_percent:avg_5m
+        expr: avg_over_time(serverhub_memory_used_percent[5m])
+      - record: serverhub:disk_used_percent:avg_5m
+        expr: avg_over_time(serverhub_disk_used_percent{mountpoint="/"}[5m])
+      - record: serverhub:load_1:avg_5m
+        expr: avg_over_time(serverhub_load_1[5m])
+      - record: serverhub:network_rx_bytes_per_sec:avg_5m
+        expr: sum by (tenant_id, server_id) (avg_over_time(serverhub_network_rx_bytes_per_sec[5m]))
+      - record: serverhub:network_tx_bytes_per_sec:avg_5m
+        expr: sum by (tenant_id, server_id) (avg_over_time(serverhub_network_tx_bytes_per_sec[5m]))
+      - record: serverhub:disk_read_bytes_per_sec:avg_5m
+        expr: sum by (tenant_id, server_id) (avg_over_time(serverhub_disk_read_bytes_per_sec[5m]))
+      - record: serverhub:disk_write_bytes_per_sec:avg_5m
+        expr: sum by (tenant_id, server_id) (avg_over_time(serverhub_disk_write_bytes_per_sec[5m]))
+
+  - name: serverhub_rollup_1h
+    interval: 1h
+    rules:
+      - record: serverhub:cpu_usage_percent:avg_1h
+        expr: avg_over_time(serverhub_cpu_usage_percent[1h])
+      - record: serverhub:memory_used_percent:avg_1h
+        expr: avg_over_time(serverhub_memory_used_percent[1h])
+      - record: serverhub:disk_used_percent:avg_1h
+        expr: avg_over_time(serverhub_disk_used_percent{mountpoint="/"}[1h])
+      - record: serverhub:load_1:avg_1h
+        expr: avg_over_time(serverhub_load_1[1h])
+      - record: serverhub:network_rx_bytes_per_sec:avg_1h
+        expr: sum by (tenant_id, server_id) (avg_over_time(serverhub_network_rx_bytes_per_sec[1h]))
+      - record: serverhub:network_tx_bytes_per_sec:avg_1h
+        expr: sum by (tenant_id, server_id) (avg_over_time(serverhub_network_tx_bytes_per_sec[1h]))
+      - record: serverhub:disk_read_bytes_per_sec:avg_1h
+        expr: sum by (tenant_id, server_id) (avg_over_time(serverhub_disk_read_bytes_per_sec[1h]))
+      - record: serverhub:disk_write_bytes_per_sec:avg_1h
+        expr: sum by (tenant_id, server_id) (avg_over_time(serverhub_disk_write_bytes_per_sec[1h]))

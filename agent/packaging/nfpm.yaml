@@ -1,0 +1,30 @@
+name: 'serverhub-agent'
+arch: 'amd64'
+platform: 'linux'
+version: '0.1.0'
+section: 'admin'
+priority: 'optional'
+maintainer: 'ServerHub <ops@serverhub.local>'
+description: 'ServerHub lightweight host telemetry and mTLS agent'
+homepage: 'https://github.com/serverhub/serverhub'
+license: 'MIT'
+contents:
+  - src: ./dist/serverhub-agent-linux-amd64
+    dst: /usr/local/bin/serverhub-agent
+    file_info:
+      mode: 0755
+  - src: ./packaging/serverhub-agent.service
+    dst: /etc/systemd/system/serverhub-agent.service
+    file_info:
+      mode: 0644
+  - dst: /etc/serverhub-agent
+    type: dir
+    file_info:
+      mode: 0700
+  - dst: /var/lib/serverhub-agent
+    type: dir
+    file_info:
+      mode: 0700
+scripts:
+  postinstall: ./packaging/scripts/postinstall.sh
+  preremove: ./packaging/scripts/preremove.sh

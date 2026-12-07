@@ -1,0 +1,46 @@
+{
+  "name": "serverhub",
+  "private": true,
+  "packageManager": "pnpm@9.15.4",
+  "scripts": {
+    "dev": "turbo dev",
+    "build": "turbo build",
+    "lint": "turbo lint",
+    "format": "prettier --write \"**/*.{ts,tsx,js,json,yml,yaml,md,css,mjs}\"",
+    "check-format": "prettier --check \"**/*.{ts,tsx,js,json,yml,yaml,md,css,mjs}\"",
+    "prepare": "husky",
+    "test": "turbo test",
+    "db:migrate": "node prisma/scripts/migrate.mjs up",
+    "db:migrate:down": "node prisma/scripts/migrate.mjs down",
+    "db:seed": "node prisma/scripts/seed.mjs",
+    "db:test-rls": "node prisma/scripts/test-rls.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.17.0",
+    "@typescript-eslint/eslint-plugin": "^8.18.0",
+    "@typescript-eslint/parser": "^8.18.0",
+    "eslint": "^9.17.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^15.2.11",
+    "prettier": "^3.4.2",
+    "turbo": "^2.3.3",
+    "typescript": "^5.7.2"
+  },
+  "lint-staged": {
+    "*.{ts,tsx,js,json,yml,yaml,md,css}": "prettier --write"
+  },
+  "dependencies": {
+    "@prisma/client": "6.18.0",
+    "argon2": "^0.45.2",
+    "bcryptjs": "^3.0.3",
+    "pg": "^8.13.1",
+    "prisma": "6.18.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "postcss": ">=8.5.23",
+      "effect": ">=3.22.1",
+      "deepmerge-ts": ">=8.0.0"
+    }
+  }
+}

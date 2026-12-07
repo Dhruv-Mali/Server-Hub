@@ -1,0 +1,45 @@
+{
+  "name": "@serverhub/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "lint": "eslint src",
+    "test": "vitest run src/test"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/cors": "^11.4.3",
+    "@fastify/multipart": "^10.1.9",
+    "@serverhub/shared": "workspace:*",
+    "argon2": "^0.45.2",
+    "bullmq": "6.7.10",
+    "exceljs": "^4.4.0",
+    "fastify": "^5.2.1",
+    "fastify-plugin": "^6.0.1",
+    "ioredis": "^5.4.2",
+    "jose": "^6.2.19",
+    "otplib": "^13.6.0",
+    "pg": "^8.13.1",
+    "qrcode": "^1.5.4",
+    "snappyjs": "^0.7.0",
+    "ssh2": "^1.17.0",
+    "ws": "^8.23.1",
+    "zod": "^4.6.6"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/pg": "^8.11.10",
+    "@types/qrcode": "^1.5.6",
+    "@types/ssh2": "^1.15.6",
+    "@types/supertest": "^7.2.1",
+    "@types/ws": "^8.18.2",
+    "supertest": "^7.3.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,12 @@
+node_modules
+**/node_modules
+**/.next
+**/dist
+**/*.tsbuildinfo
+.turbo
+.git
+.env
+.env.*
+docs
+*.log
+.tmp-*

@@ -1,0 +1,156 @@
+{{- if .Values.tls.enabled }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "serverhub.fullname" . }}-web-tls
+spec:
+  secretName: {{ .Values.tls.secretName }}
+  issuerRef:
+    name: {{ .Values.tls.clusterIssuer }}
+    kind: ClusterIssuer
+  dnsNames:
+    - {{ .Values.global.domain | quote }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "serverhub.fullname" . }}-ingress
+  annotations:
+    cert-manager.io/cluster-issuer: {{ .Values.tls.clusterIssuer | quote }}
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - {{ .Values.global.domain }}
+      secretName: {{ .Values.tls.secretName }}
+  rules:
+    - host: {{ .Values.global.domain }}
+      http:
+        paths:
+          - path: /ws/terminal
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "serverhub.fullname" . }}-ssh-gateway
+                port:
+                  number: {{ .Values.deployments.sshGateway.port }}
+          - path: /ws/
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "serverhub.fullname" . }}-realtime
+                port:
+                  number: {{ .Values.deployments.realtime.port }}
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "serverhub.fullname" . }}-api
+                port:
+                  number: {{ .Values.deployments.api.port }}
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "serverhub.fullname" . }}-web
+                port:
+                  number: {{ .Values.deployments.web.port }}
+{{- end }}
+---
+{{- if .Values.backup.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "serverhub.fullname" . }}-pg-backups
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- if .Values.backup.storageClassName }}
+  storageClassName: {{ .Values.backup.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.backup.storageSize }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "serverhub.fullname" . }}-postgres-backup
+spec:
+  schedule: {{ .Values.backup.schedule | quote }}
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            fsGroup: 70
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: pg-backup
+              image: "{{ .Values.images.postgresBackup.repository }}:{{ .Values.images.postgresBackup.tag }}"
+              envFrom:
+                - secretRef:
+                    name: {{ include "serverhub.secretName" . }}
+              env:
+                - name: BACKUP_RETENTION_DAYS
+                  value: {{ .Values.backup.retentionDays | quote }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                runAsNonRoot: true
+                capabilities:
+                  drop: ["ALL"]
+              command:
+                - /bin/sh
+                - -ec
+                - |
+                  TS=$(date -u +%Y%m%dT%H%M%SZ)
+                  OUT="/backups/serverhub_${TS}.dump"
+                  URI_NO_SCHEME="${DATABASE_URL#*://}"
+                  URI_CLEAN="${URI_NO_SCHEME%%\?*}"
+                  AUTH_PART="${URI_CLEAN%%/*}"
+                  export PGDATABASE="${URI_CLEAN#*/}"
+                  USER_INFO="${AUTH_PART%@*}"
+                  HOST_PORT="${AUTH_PART#*@}"
+                  export PGUSER="${USER_INFO%%:*}"
+                  export PGPASSWORD="${USER_INFO#*:}"
+                  export PGHOST="${HOST_PORT%%:*}"
+                  export PGPORT="${HOST_PORT#*:}"
+                  unset DATABASE_URL
+                  pg_dump --format=custom --compress=9 --no-owner --no-privileges --file="$OUT"
+                  sha256sum "$OUT" > "${OUT}.sha256"
+                  find /backups -name "serverhub_*.dump*" -mtime +"${BACKUP_RETENTION_DAYS}" -delete
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: {{ include "serverhub.fullname" . }}-pg-backups
+{{- end }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "serverhub.fullname" . }}-ingest-hpa
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "serverhub.fullname" . }}-ingest
+  minReplicas: {{ .Values.deployments.ingest.minReplicas }}
+  maxReplicas: {{ .Values.deployments.ingest.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

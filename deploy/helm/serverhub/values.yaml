@@ -1,0 +1,124 @@
+global:
+  domain: serverhub.example.com
+  ingestDomain: ingest.serverhub.example.com
+  imagePullPolicy: IfNotPresent
+
+images:
+  api:
+    repository: ghcr.io/serverhub/serverhub-api
+    tag: '1.0.0'
+  worker:
+    repository: ghcr.io/serverhub/serverhub-worker
+    tag: '1.0.0'
+  web:
+    repository: ghcr.io/serverhub/serverhub-web
+    tag: '1.0.0'
+  postgresBackup:
+    repository: postgres
+    tag: '16-alpine'
+
+tls:
+  enabled: true
+  clusterIssuer: letsencrypt-prod
+  secretName: serverhub-web-tls
+  ingestSecretName: serverhub-ingest-tls
+
+security:
+  csrfEnabled: 'true'
+  trustProxy: 'true'
+  corsOrigins: 'https://serverhub.example.com'
+  globalIpAllowlist: ''
+  adminIpAllowlist: '10.0.0.0/8,192.168.0.0/16'
+  rateLimitWindowMs: 60000
+  rateLimitMaxRequests: 300
+  authRateLimitMax: 25
+
+secrets:
+  create: false
+  existingSecret: 'serverhub-secrets'
+  databaseUrl: 'postgres://serverhub:CHANGE_ME@postgres:5432/serverhub'
+  redisHost: 'redis'
+  redisPort: '6379'
+  vaultAddr: 'http://vault:8200'
+  vaultToken: 'CHANGE_ME'
+  jwtAccessSecret: 'CHANGE_ME_32_CHARS_MINIMUM_ACCESS_KEY'
+  jwtRefreshSecret: 'CHANGE_ME_32_CHARS_MINIMUM_REFRESH_KEY'
+  internalPollToken: 'CHANGE_ME_16_CHARS_MIN'
+
+deployments:
+  api:
+    replicas: 2
+    minReplicas: 2
+    maxReplicas: 8
+    port: 3001
+    resources:
+      requests:
+        cpu: 250m
+        memory: 256Mi
+      limits:
+        cpu: 1000m
+        memory: 1Gi
+  realtime:
+    replicas: 2
+    minReplicas: 2
+    maxReplicas: 8
+    port: 3001
+    resources:
+      requests:
+        cpu: 250m
+        memory: 256Mi
+      limits:
+        cpu: 1000m
+        memory: 1Gi
+  sshGateway:
+    replicas: 2
+    minReplicas: 2
+    maxReplicas: 6
+    port: 3001
+    resources:
+      requests:
+        cpu: 250m
+        memory: 256Mi
+      limits:
+        cpu: 1000m
+        memory: 1Gi
+  ingest:
+    replicas: 3
+    minReplicas: 3
+    maxReplicas: 12
+    healthPort: 3001
+    mtlsPort: 3443
+    resources:
+      requests:
+        cpu: 300m
+        memory: 256Mi
+      limits:
+        cpu: 1500m
+        memory: 1Gi
+  workers:
+    replicas: 2
+    port: 3001
+    resources:
+      requests:
+        cpu: 250m
+        memory: 256Mi
+      limits:
+        cpu: 1000m
+        memory: 1Gi
+  web:
+    replicas: 2
+    port: 3000
+    resources:
+      requests:
+        cpu: 150m
+        memory: 256Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+
+backup:
+  enabled: true
+  schedule: '0 2 * * *'
+  retentionDays: 14
+  storageSize: 50Gi
+  storageClassName: ''

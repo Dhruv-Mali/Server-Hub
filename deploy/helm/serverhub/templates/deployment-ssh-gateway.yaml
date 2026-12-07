@@ -1,0 +1,69 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "serverhub.fullname" . }}-ssh-gateway
+  labels:
+    {{- include "serverhub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ssh-gateway
+spec:
+  replicas: {{ .Values.deployments.sshGateway.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: ssh-gateway
+  template:
+    metadata:
+      labels:
+        {{- include "serverhub.labels" . | nindent 8 }}
+        app.kubernetes.io/component: ssh-gateway
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ssh-gateway
+          image: "{{ .Values.images.api.repository }}:{{ .Values.images.api.tag }}"
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "serverhub.fullname" . }}-config
+            - secretRef:
+                name: {{ include "serverhub.secretName" . }}
+          env:
+            - name: SERVERHUB_SERVICE_ROLE
+              value: "ssh-gateway"
+            - name: PORT
+              value: {{ .Values.deployments.sshGateway.port | quote }}
+          ports:
+            - name: ssh-ws
+              containerPort: {{ .Values.deployments.sshGateway.port }}
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: ssh-ws
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: ssh-ws
+          resources:
+            {{- toYaml .Values.deployments.sshGateway.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "serverhub.fullname" . }}-ssh-gateway
+spec:
+  selector:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: ssh-gateway
+  ports:
+    - name: ssh-ws
+      port: {{ .Values.deployments.sshGateway.port }}
+      targetPort: ssh-ws

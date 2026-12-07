@@ -1,0 +1,69 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "serverhub.fullname" . }}-realtime
+  labels:
+    {{- include "serverhub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: realtime
+spec:
+  replicas: {{ .Values.deployments.realtime.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: realtime
+  template:
+    metadata:
+      labels:
+        {{- include "serverhub.labels" . | nindent 8 }}
+        app.kubernetes.io/component: realtime
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: realtime
+          image: "{{ .Values.images.api.repository }}:{{ .Values.images.api.tag }}"
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "serverhub.fullname" . }}-config
+            - secretRef:
+                name: {{ include "serverhub.secretName" . }}
+          env:
+            - name: SERVERHUB_SERVICE_ROLE
+              value: "realtime"
+            - name: PORT
+              value: {{ .Values.deployments.realtime.port | quote }}
+          ports:
+            - name: ws
+              containerPort: {{ .Values.deployments.realtime.port }}
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: ws
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: ws
+          resources:
+            {{- toYaml .Values.deployments.realtime.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "serverhub.fullname" . }}-realtime
+spec:
+  selector:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: realtime
+  ports:
+    - name: ws
+      port: {{ .Values.deployments.realtime.port }}
+      targetPort: ws
