@@ -635,6 +635,9 @@ export default function ServerOverviewPage() {
             Terminal
           </Link>
         )}
+        <Link href={`/servers/${server.id}/logs`} className="btn-link secondary btn-sm">
+          Logs
+        </Link>
         <Link href={`/servers/${server.id}/files`} className="btn-link secondary btn-sm">
           Files
         </Link>
@@ -760,7 +763,7 @@ export default function ServerOverviewPage() {
               <>
                 <div className="usage-bar">
                   <div
-                    className={`usage-bar-fill ${usageTone(agentTelemetry.cpu_usage_percent)}`}
+                    className={`usage-bar-fill cpu ${usageTone(agentTelemetry.cpu_usage_percent)}`}
                     style={{ width: `${agentTelemetry.cpu_usage_percent}%` }}
                   />
                 </div>
@@ -782,7 +785,7 @@ export default function ServerOverviewPage() {
             </strong>
             <div className="usage-bar">
               <div
-                className={`usage-bar-fill ${usageTone(memPct)}`}
+                className={`usage-bar-fill mem ${usageTone(memPct)}`}
                 style={{ width: `${memPct}%` }}
               />
             </div>
@@ -802,7 +805,7 @@ export default function ServerOverviewPage() {
               <>
                 <div className="usage-bar">
                   <div
-                    className={`usage-bar-fill ${usageTone(swapPct)}`}
+                    className={`usage-bar-fill load ${usageTone(swapPct)}`}
                     style={{ width: `${swapPct}%` }}
                   />
                 </div>
@@ -818,7 +821,7 @@ export default function ServerOverviewPage() {
             </strong>
             <div className="usage-bar">
               <div
-                className={`usage-bar-fill ${usageTone(diskPct)}`}
+                className={`usage-bar-fill disk ${usageTone(diskPct)}`}
                 style={{ width: `${diskPct}%` }}
               />
             </div>
@@ -1037,19 +1040,19 @@ export default function ServerOverviewPage() {
         </button>
         <button
           role="tab"
-          aria-selected={activeTab === 'services'}
-          className={`tab-button ${activeTab === 'services' ? 'active' : ''}`}
-          onClick={() => setActiveTab('services')}
-        >
-          Services
-        </button>
-        <button
-          role="tab"
           aria-selected={activeTab === 'logs'}
           className={`tab-button ${activeTab === 'logs' ? 'active' : ''}`}
           onClick={() => setActiveTab('logs')}
         >
           System Logs
+        </button>
+        <button
+          role="tab"
+          aria-selected={activeTab === 'services'}
+          className={`tab-button ${activeTab === 'services' ? 'active' : ''}`}
+          onClick={() => setActiveTab('services')}
+        >
+          Services
         </button>
         <button
           role="tab"

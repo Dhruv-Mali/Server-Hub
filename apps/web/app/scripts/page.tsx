@@ -516,17 +516,18 @@ export default function ScriptsPage() {
 
   return (
     <section>
-      <div className="page-heading">
+      <div className="page-heading" style={{ marginBottom: '0.85rem' }}>
         <div>
-          <h1>Scripts, Templates & Scheduled Commands</h1>
+          <h1>Scripts, Templates &amp; Scheduled Commands</h1>
           <p>
-            Manage saved scripts, validated variable templates, scheduled fleet commands, and full
-            per-target execution history.
+            Save reusable scripts with input fields, run quick commands, or schedule automatic cron
+            runs.
           </p>
         </div>
         <div className="actions">
           {canManage && (
             <button
+              className="sub-btn-tint"
               onClick={() => {
                 clearFeedback();
                 resetScriptEditor();
@@ -537,6 +538,30 @@ export default function ScriptsPage() {
               + New Script / Template
             </button>
           )}
+        </div>
+      </div>
+
+      <div className="sub-guide-strip">
+        <div className="sub-guide-step">
+          <span className="sub-guide-num">1</span>
+          <div>
+            <strong>Create or Pick Script</strong>
+            <span>Store reusable Bash/Python scripts with optional variables.</span>
+          </div>
+        </div>
+        <div className="sub-guide-step">
+          <span className="sub-guide-num">2</span>
+          <div>
+            <strong>Choose Servers</strong>
+            <span>Select one or multiple Linux hosts to target.</span>
+          </div>
+        </div>
+        <div className="sub-guide-step">
+          <span className="sub-guide-num">3</span>
+          <div>
+            <strong>Run Now or Schedule</strong>
+            <span>Execute immediately or automate on a cron schedule.</span>
+          </div>
         </div>
       </div>
 

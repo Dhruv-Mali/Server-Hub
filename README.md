@@ -90,3 +90,23 @@ Login, 2FA, password changes, refresh rotation, and session management use HttpO
 The API exposes `/auth/login`, `/auth/2fa/verify`, `/auth/refresh`, `/auth/logout`, `/auth/password/change`, `/auth/2fa/setup`, `/auth/2fa/enable`, `/auth/2fa/disable`, `/auth/sessions`, and session revoke via `DELETE /auth/sessions/:id`.
 
 Run authentication tests with `pnpm --filter @serverhub/api test`.
+
+## Project Structure
+
+```text
+ServerHub/
+├── .github/workflows/       # CI checks (ci.yml) & production CD rollout (deploy.yml)
+├── agent/                   # Go endpoint telemetry agent + systemd/package builders
+├── apps/
+│   ├── api/                 # Fastify REST API, WebSockets, SSH/SFTP gateway & mTLS ingest
+│   ├── web/                 # Next.js 15 App Router dashboard & reusable UI components
+│   └── worker/              # Background SSH/metrics polling & BullMQ worker processes
+├── deploy/helm/serverhub/   # Kubernetes Helm chart, HPA, NetworkPolicy & backup CronJob
+├── docs/                    # Architecture, User Guide, Production Deploy & Ops Runbook
+├── infra/                   # Dockerfiles & configs for Ansible, Prometheus, Vault & test hosts
+├── packages/shared/         # Shared RBAC permissions matrix & Zod schemas
+├── prisma/                  # SQL schema, ordered migrations (0001..0021) & seed/RLS scripts
+├── scripts/                 # Postgres backup/restore, agent install & load-test scripts
+├── docker-compose.yml       # Local development stack
+└── docker-compose.prod.yml  # Production deployment stack
+```

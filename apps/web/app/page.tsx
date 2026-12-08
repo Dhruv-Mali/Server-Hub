@@ -57,329 +57,254 @@ export default function Home() {
   const servers = serversQuery.data ?? [];
   const onlineCount = servers.filter((s) => s.status === 'online').length;
   const offlineCount = servers.filter((s) => s.status === 'offline').length;
+  const onlinePct = servers.length > 0 ? Math.round((onlineCount / servers.length) * 100) : 0;
   const firingAlerts = alertsQuery.data?.counts.firing ?? 0;
   const openFindings = securityQuery.data?.counts.total ?? 0;
 
   return (
-    <section>
-      <div className="page-heading" style={{ marginBottom: '1.25rem', flexWrap: 'wrap' }}>
+    <section style={{ display: 'grid', gap: '1.1rem' }}>
+      {/* Submarine-style Monitoring Header */}
+      <div className="page-heading" style={{ flexWrap: 'wrap', gap: '0.85rem' }}>
         <div>
-          <h1>ServerHub Control Plane</h1>
-          <p>
-            Unified Linux fleet inventory, live telemetry, SSH terminal, security compliance,
-            automation, and multi-tenant operations.
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+            <h1 style={{ margin: 0 }}>
+              {authenticated && user
+                ? `Welcome, ${user.displayName ?? user.email}`
+                : 'Fleet Monitoring'}
+            </h1>
+            <span
+              className={`sub-live-pill ${apiStatus === 'down' ? 'off' : apiStatus === 'checking' ? 'warn' : ''}`}
+            >
+              ● {apiStatus === 'ok' ? 'API LIVE' : apiStatus === 'down' ? 'API DOWN' : 'CHECKING'}
+            </span>
+            {authenticated && user && (
+              <span className={`badge ${user.totpEnabled ? 'ok' : ''}`}>
+                2FA: {user.totpEnabled ? 'Enabled' : 'Off'}
+              </span>
+            )}
+          </div>
+          <p className="muted" style={{ margin: '0.25rem 0 0' }}>
+            Live host health, SSH terminal access, logs, and automation across your fleet.
           </p>
         </div>
-        <div className="actions" style={{ alignItems: 'center' }}>
-          <span
-            className={`badge ${apiStatus === 'ok' ? 'ok' : apiStatus === 'down' ? 'bad' : ''}`}
-          >
-            API:{' '}
-            {apiStatus === 'checking' ? 'Checking...' : apiStatus === 'ok' ? 'Online' : 'Offline'}
-          </span>
-          {canWriteServers && (
-            <Link href="/servers?add=1" className="btn-link primary">
-              + Add server
+
+        <div className="actions">
+          {!loading && !authenticated && (
+            <Link href="/login" className="btn-link sub-btn-tint">
+              Sign in →
+            </Link>
+          )}
+          {authenticated && canWriteServers && (
+            <Link href="/servers?add=1" className="btn-link sub-btn-tint">
+              + Add node
+            </Link>
+          )}
+          {authenticated && canTerminal && (
+            <Link href="/terminal" className="btn-link sub-btn-amber">
+              ⚡ Quick SSH
+            </Link>
+          )}
+          {authenticated && user && !user.totpEnabled && (
+            <Link href="/security?tab=account" className="btn-link secondary">
+              Enable 2FA
             </Link>
           )}
         </div>
       </div>
 
-      {!loading && !authenticated && (
-        <div className="panel" style={{ marginBottom: '1.25rem' }}>
-          <h2 style={{ marginTop: 0 }}>Sign in to get started</h2>
-          <p className="muted">
-            Sign in with your ServerHub account to manage Linux servers, SSH terminals, alerts,
-            Ansible playbooks, and reports.
-          </p>
-          <Link href="/login" className="btn-link primary">
-            Sign in →
+      {/* 4 Crisp KPI Tiles */}
+      {!loading && authenticated && canReadServers && (
+        <div className="grid">
+          <Link href="/servers" className="stat-card card-link" style={{ textDecoration: 'none' }}>
+            <small>Total Nodes</small>
+            <strong>{servers.length}</strong>
+            <div className="usage-bar">
+              <div className="usage-bar-fill cpu" style={{ width: '100%' }} />
+            </div>
+            <span className="muted" style={{ fontSize: '0.82rem' }}>
+              Manage inventory →
+            </span>
+          </Link>
+
+          <Link href="/servers" className="stat-card card-link" style={{ textDecoration: 'none' }}>
+            <small>Online</small>
+            <strong style={{ color: 'var(--success)' }}>
+              {onlineCount} / {servers.length}
+            </strong>
+            <div className="usage-bar">
+              <div className="usage-bar-fill mem" style={{ width: `${onlinePct}%` }} />
+            </div>
+            <span className="muted" style={{ fontSize: '0.82rem' }}>
+              {offlineCount} offline
+            </span>
+          </Link>
+
+          <Link href="/alerts" className="stat-card card-link" style={{ textDecoration: 'none' }}>
+            <small>Firing Alerts</small>
+            <strong style={{ color: firingAlerts > 0 ? 'var(--danger)' : 'var(--success)' }}>
+              {firingAlerts}
+            </strong>
+            <div className="usage-bar">
+              <div
+                className={`usage-bar-fill ${firingAlerts > 0 ? 'danger' : 'disk'}`}
+                style={{ width: firingAlerts > 0 ? '100%' : '15%' }}
+              />
+            </div>
+            <span className="muted" style={{ fontSize: '0.82rem' }}>
+              {firingAlerts > 0 ? 'Inspect alerts →' : 'All healthy →'}
+            </span>
+          </Link>
+
+          <Link href="/security" className="stat-card card-link" style={{ textDecoration: 'none' }}>
+            <small>Open Findings</small>
+            <strong style={{ color: openFindings > 0 ? 'var(--warning)' : 'var(--success)' }}>
+              {openFindings}
+            </strong>
+            <div className="usage-bar">
+              <div
+                className="usage-bar-fill load"
+                style={{ width: openFindings > 0 ? '70%' : '15%' }}
+              />
+            </div>
+            <span className="muted" style={{ fontSize: '0.82rem' }}>
+              Security posture →
+            </span>
           </Link>
         </div>
       )}
 
-      {!loading && authenticated && user && (
-        <>
+      {/* Submarine-style Monitoring Node Cards */}
+      {!loading && authenticated && canReadServers && (
+        <div>
           <div
-            className="panel"
             style={{
-              marginBottom: '1rem',
-              background:
-                'linear-gradient(135deg, color-mix(in srgb, var(--primary) 10%, var(--panel)), color-mix(in srgb, var(--accent) 6%, var(--panel)))',
-              borderColor: 'color-mix(in srgb, var(--primary) 28%, var(--border))',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '0.75rem',
+              marginBottom: '0.75rem',
             }}
           >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: '0.75rem',
-              }}
-            >
-              <div>
-                <h2 style={{ margin: 0 }}>Welcome, {user.displayName ?? user.email}</h2>
-                <p className="muted" style={{ margin: '0.35rem 0 0' }}>
-                  Tenant: <strong>{user.tenantName ?? user.tenantSlug ?? user.tenantId}</strong> ·{' '}
-                  2FA:{' '}
-                  <strong style={{ color: user.totpEnabled ? 'var(--success)' : 'var(--muted)' }}>
-                    {user.totpEnabled ? 'Enabled' : 'Not enabled'}
-                  </strong>
-                </p>
-              </div>
-              <div className="actions" style={{ flexWrap: 'wrap' }}>
-                {canWriteServers && (
-                  <Link href="/servers?add=1" className="btn-link primary btn-sm">
-                    + Add Server
-                  </Link>
-                )}
-                {canTerminal && (
-                  <Link href="/terminal" className="btn-link secondary btn-sm">
-                    Open SSH Terminal
-                  </Link>
-                )}
-                {!user.totpEnabled && (
-                  <Link href="/security?tab=account" className="btn-link secondary btn-sm">
-                    Set up Google Authenticator
-                  </Link>
-                )}
-              </div>
-            </div>
+            <h2 style={{ margin: 0 }}>Fleet Nodes</h2>
+            <Link href="/servers" className="btn-link secondary btn-sm">
+              All Servers ({servers.length}) →
+            </Link>
           </div>
 
-          {canReadServers && (
-            <div className="grid" style={{ marginBottom: '1.25rem' }}>
-              <div className="stat-card">
-                <small>Total Servers</small>
-                <strong>{servers.length}</strong>
-                <Link href="/servers" style={{ fontSize: '0.85rem' }}>
-                  View fleet →
+          {servers.length === 0 ? (
+            <div className="panel empty-state" style={{ padding: '2rem' }}>
+              <p style={{ marginTop: 0 }}>No nodes registered yet.</p>
+              {canWriteServers && (
+                <Link href="/servers?add=1" className="btn-link sub-btn-tint">
+                  + Add Your First Server
                 </Link>
-              </div>
-              <div className="stat-card">
-                <small>Online Hosts</small>
-                <strong style={{ color: 'var(--success)' }}>{onlineCount}</strong>
-                <span className="muted" style={{ fontSize: '0.82rem' }}>
-                  {offlineCount} offline
-                </span>
-              </div>
-              <div className="stat-card">
-                <small>Firing Alerts</small>
-                <strong style={{ color: firingAlerts > 0 ? 'var(--danger)' : 'var(--success)' }}>
-                  {firingAlerts}
-                </strong>
-                <Link href="/alerts" style={{ fontSize: '0.85rem' }}>
-                  Open Alerts →
-                </Link>
-              </div>
-              <div className="stat-card">
-                <small>Open Security Findings</small>
-                <strong style={{ color: openFindings > 0 ? 'var(--warning)' : 'var(--success)' }}>
-                  {openFindings}
-                </strong>
-                <Link href="/security" style={{ fontSize: '0.85rem' }}>
-                  Review Security →
-                </Link>
-              </div>
+              )}
             </div>
-          )}
+          ) : (
+            <div className="sub-server-grid">
+              {servers.slice(0, 6).map((srv) => (
+                <div key={srv.id} className="sub-monitor-card">
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'flex-start',
+                      gap: '0.5rem',
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                        <Link
+                          href={`/servers/${srv.id}/overview`}
+                          style={{
+                            textDecoration: 'none',
+                            color: 'var(--text)',
+                            fontWeight: 650,
+                            fontSize: '0.98rem',
+                          }}
+                        >
+                          {srv.name}
+                        </Link>
+                        <span
+                          className={`sub-live-pill ${srv.status === 'offline' ? 'off' : srv.status !== 'online' ? 'warn' : ''}`}
+                        >
+                          {srv.status === 'online' ? '● LIVE' : `● ${srv.status.toUpperCase()}`}
+                        </span>
+                      </div>
+                      <div className="sub-ssh-pill" style={{ marginTop: '0.25rem' }}>
+                        <span>
+                          {srv.hostname}:{srv.port}
+                        </span>
+                        {srv.environment && <span>· {srv.environment}</span>}
+                      </div>
+                    </div>
+                  </div>
 
-          {canReadServers && servers.length > 0 && (
-            <div className="panel" style={{ marginBottom: '1.25rem' }}>
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  marginBottom: '0.75rem',
-                }}
-              >
-                <h2 style={{ margin: 0, fontSize: '1.1rem' }}>Quick Access — Your Servers</h2>
-                <Link href="/servers" style={{ fontSize: '0.88rem' }}>
-                  Manage all ({servers.length}) →
-                </Link>
-              </div>
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Server</th>
-                      <th>Host</th>
-                      <th>Status</th>
-                      <th>Direct Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {servers.slice(0, 6).map((srv) => (
-                      <tr key={srv.id}>
-                        <td>
-                          <Link href={`/servers/${srv.id}/overview`}>
-                            <strong>{srv.name}</strong>
-                          </Link>
-                        </td>
-                        <td>
-                          <code>
-                            {srv.hostname}:{srv.port}
-                          </code>
-                        </td>
-                        <td>
-                          <span className={`status ${srv.status}`}>
-                            <i />
-                            {srv.status}
-                          </span>
-                        </td>
-                        <td className="actions">
-                          <Link
-                            href={`/servers/${srv.id}/overview`}
-                            className="btn-link secondary btn-sm"
-                          >
-                            Metrics
-                          </Link>
-                          {canTerminal && (
-                            <Link
-                              href={`/terminal?serverId=${srv.id}`}
-                              className="btn-link secondary btn-sm"
-                            >
-                              Terminal
-                            </Link>
-                          )}
-                          <Link
-                            href={`/servers/${srv.id}/files`}
-                            className="btn-link secondary btn-sm"
-                          >
-                            Files
-                          </Link>
-                          <Link
-                            href={`/servers/${srv.id}/services`}
-                            className="btn-link secondary btn-sm"
-                          >
-                            Services
-                          </Link>
-                          <Link
-                            href={`/servers/${srv.id}/packages`}
-                            className="btn-link secondary btn-sm"
-                          >
-                            Packages
-                          </Link>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                  <div
+                    className="actions"
+                    style={{ paddingTop: '0.35rem', borderTop: '1px solid var(--border)' }}
+                  >
+                    <Link
+                      href={`/servers/${srv.id}/overview`}
+                      className="btn-link sub-btn-tint btn-sm"
+                    >
+                      Metrics
+                    </Link>
+                    {canTerminal && (
+                      <Link
+                        href={`/terminal?serverId=${srv.id}`}
+                        className="btn-link secondary btn-sm"
+                      >
+                        Terminal
+                      </Link>
+                    )}
+                    <Link href={`/servers/${srv.id}/logs`} className="btn-link secondary btn-sm">
+                      Logs
+                    </Link>
+                  </div>
+                </div>
+              ))}
             </div>
           )}
-
-          {canReadServers && servers.length === 0 && (
-            <div className="panel" style={{ marginBottom: '1.25rem' }}>
-              <h2 style={{ marginTop: 0, fontSize: '1.1rem' }}>Quick Start Guide</h2>
-              <div className="grid">
-                <div>
-                  <strong>1. Add a Server</strong>
-                  <p className="muted" style={{ margin: '0.25rem 0 0', fontSize: '0.88rem' }}>
-                    Go to <Link href="/servers?add=1">Servers → Add server</Link>, enter your Linux
-                    host IP &amp; SSH login, test connection, and save.
-                  </p>
-                </div>
-                <div>
-                  <strong>2. Connect &amp; Monitor</strong>
-                  <p className="muted" style={{ margin: '0.25rem 0 0', fontSize: '0.88rem' }}>
-                    Open any server for live CPU/RAM charts,{' '}
-                    <Link href="/terminal">SSH Terminal</Link>, SFTP files, services, and firewall
-                    control.
-                  </p>
-                </div>
-                <div>
-                  <strong>3. Automate Safely</strong>
-                  <p className="muted" style={{ margin: '0.25rem 0 0', fontSize: '0.88rem' }}>
-                    Use <Link href="/ansible">Ansible</Link> (Check → Apply),{' '}
-                    <Link href="/bulk">Bulk Ops</Link>, or{' '}
-                    <Link href="/scripts">Scripts &amp; Cron</Link> across hosts.
-                  </p>
-                </div>
-                <div>
-                  <strong>4. Secure &amp; Report</strong>
-                  <p className="muted" style={{ margin: '0.25rem 0 0', fontSize: '0.88rem' }}>
-                    Enable <Link href="/security?tab=account">Google Authenticator 2FA</Link>, set{' '}
-                    <Link href="/alerts">Alerts</Link>, and export{' '}
-                    <Link href="/reports">PDF/CSV Reports</Link>.
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
-        </>
+        </div>
       )}
 
-      <div className="grid-3">
-        <Link href="/servers" style={{ textDecoration: 'none', color: 'inherit' }}>
-          <div className="panel card-link">
-            <span className="badge info" style={{ marginBottom: '0.65rem' }}>
-              Fleet Inventory
-            </span>
-            <h3 style={{ marginTop: 0 }}>Servers &amp; Fleet →</h3>
-            <p className="muted" style={{ marginBottom: 0 }}>
-              Add Linux hosts, inspect metrics, manage packages, firewall, files, and services.
-            </p>
+      {/* Compact Quick Shortcuts */}
+      {!loading && authenticated && (
+        <div className="panel">
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '0.75rem',
+            }}
+          >
+            <div>
+              <strong>Shortcuts</strong>
+              <span className="muted" style={{ marginLeft: '0.6rem', fontSize: '0.84rem' }}>
+                Press <code>Ctrl + K</code> anywhere to quick-jump to any server or tool
+              </span>
+            </div>
+            <div className="actions">
+              <Link href="/ansible" className="btn-link secondary btn-sm">
+                Ansible
+              </Link>
+              <Link href="/bulk" className="btn-link secondary btn-sm">
+                Bulk Ops
+              </Link>
+              <Link href="/scripts" className="btn-link secondary btn-sm">
+                Scripts
+              </Link>
+              <Link href="/reports" className="btn-link secondary btn-sm">
+                Reports
+              </Link>
+            </div>
           </div>
-        </Link>
-        <Link href="/terminal" style={{ textDecoration: 'none', color: 'inherit' }}>
-          <div className="panel card-link">
-            <span className="badge ok" style={{ marginBottom: '0.65rem' }}>
-              Remote Shell
-            </span>
-            <h3 style={{ marginTop: 0 }}>SSH Terminal →</h3>
-            <p className="muted" style={{ marginBottom: 0 }}>
-              Launch audited interactive multi-tab PTY SSH sessions directly from the browser.
-            </p>
-          </div>
-        </Link>
-        <Link href="/security" style={{ textDecoration: 'none', color: 'inherit' }}>
-          <div className="panel card-link">
-            <span className="badge warn" style={{ marginBottom: '0.65rem' }}>
-              Hardening &amp; 2FA
-            </span>
-            <h3 style={{ marginTop: 0 }}>Security &amp; 2FA →</h3>
-            <p className="muted" style={{ marginBottom: 0 }}>
-              Review fleet findings, remediation guidance, and Google Authenticator 2FA.
-            </p>
-          </div>
-        </Link>
-        <Link href="/alerts" style={{ textDecoration: 'none', color: 'inherit' }}>
-          <div className="panel card-link">
-            <span className="badge bad" style={{ marginBottom: '0.65rem' }}>
-              Observability
-            </span>
-            <h3 style={{ marginTop: 0 }}>Alerts &amp; Notifications →</h3>
-            <p className="muted" style={{ marginBottom: 0 }}>
-              Configure threshold rules, escalation policies, and Slack/Email/Webhook channels.
-            </p>
-          </div>
-        </Link>
-        <Link href="/ansible" style={{ textDecoration: 'none', color: 'inherit' }}>
-          <div className="panel card-link">
-            <span className="badge info" style={{ marginBottom: '0.65rem' }}>
-              Automation
-            </span>
-            <h3 style={{ marginTop: 0 }}>Ansible &amp; Bulk Ops →</h3>
-            <p className="muted" style={{ marginBottom: 0 }}>
-              Run isolated Check → Apply playbooks, bulk updates, and scheduled scripts.
-            </p>
-          </div>
-        </Link>
-        <Link href="/reports" style={{ textDecoration: 'none', color: 'inherit' }}>
-          <div className="panel card-link">
-            <span className="badge" style={{ marginBottom: '0.65rem' }}>
-              Compliance
-            </span>
-            <h3 style={{ marginTop: 0 }}>Reports &amp; Audit →</h3>
-            <p className="muted" style={{ marginBottom: 0 }}>
-              Export PDF/CSV posture reports, schedule summaries, and manage API keys.
-            </p>
-          </div>
-        </Link>
-      </div>
+        </div>
+      )}
     </section>
   );
 }

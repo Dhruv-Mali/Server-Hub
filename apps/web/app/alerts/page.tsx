@@ -310,24 +310,51 @@ export default function AlertsPage() {
 
   return (
     <section>
-      <div className="page-heading">
+      <div className="page-heading" style={{ marginBottom: '0.85rem' }}>
         <div>
-          <h1>Alerts & Notifications</h1>
+          <h1>Alerts &amp; Notifications</h1>
           <p>
-            Threshold & security alert rules, lifecycle tracking (firing, acknowledged, resolved),
-            encrypted notification channels, escalation policies, and delivery logs.
+            Get notified automatically when CPU, memory, disk, or security checks cross your limits.
           </p>
         </div>
         {canManage && (
           <div className="actions">
-            <button type="button" className="secondary" onClick={() => setRuleOpen(true)}>
+            <button type="button" className="secondary btn-sm" onClick={() => setRuleOpen(true)}>
               + New Rule
             </button>
-            <button type="button" onClick={() => setChannelOpen(true)}>
-              + New Channel
+            <button
+              type="button"
+              className="sub-btn-tint btn-sm"
+              onClick={() => setChannelOpen(true)}
+            >
+              + Add Notification Channel
             </button>
           </div>
         )}
+      </div>
+
+      <div className="sub-guide-strip">
+        <div className="sub-guide-step">
+          <span className="sub-guide-num">1</span>
+          <div>
+            <strong>Add a Channel</strong>
+            <span>Connect Slack, Email, Telegram, WhatsApp, or a Webhook.</span>
+          </div>
+        </div>
+        <div className="sub-guide-step">
+          <span className="sub-guide-num">2</span>
+          <div>
+            <strong>Enable Rules</strong>
+            <span>Set thresholds like CPU &gt; 90% or host offline alerts.</span>
+          </div>
+        </div>
+        <div className="sub-guide-step">
+          <span className="sub-guide-num">3</span>
+          <div>
+            <strong>Triage &amp; Resolve</strong>
+            <span>Acknowledge alerts you are working on and resolve once fixed.</span>
+          </div>
+        </div>
       </div>
 
       {notice && <div className="success-state">{notice}</div>}
@@ -335,24 +362,62 @@ export default function AlertsPage() {
 
       {alertsQuery.data && (
         <div className="grid" style={{ marginBottom: '1rem' }}>
-          <div className="panel" style={{ padding: '0.75rem 1rem' }}>
-            <small>Firing</small>
-            <div style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--danger)' }}>
+          <button
+            type="button"
+            className="stat-card card-link"
+            style={{ textAlign: 'left' }}
+            onClick={() => {
+              setTab('alerts');
+              setStateFilter('firing');
+            }}
+          >
+            <small>Firing Now</small>
+            <strong
+              style={{
+                color: alertsQuery.data.counts.firing > 0 ? 'var(--danger)' : 'var(--success)',
+              }}
+            >
               {alertsQuery.data.counts.firing}
+            </strong>
+            <div className="usage-bar">
+              <div
+                className={`usage-bar-fill ${alertsQuery.data.counts.firing > 0 ? 'danger' : 'cpu'}`}
+                style={{ width: alertsQuery.data.counts.firing > 0 ? '100%' : '15%' }}
+              />
             </div>
-          </div>
-          <div className="panel" style={{ padding: '0.75rem 1rem' }}>
+          </button>
+          <button
+            type="button"
+            className="stat-card card-link"
+            style={{ textAlign: 'left' }}
+            onClick={() => {
+              setTab('alerts');
+              setStateFilter('acknowledged');
+            }}
+          >
             <small>Acknowledged</small>
-            <div style={{ fontSize: '1.35rem', fontWeight: 700 }}>
+            <strong style={{ color: 'var(--warning)' }}>
               {alertsQuery.data.counts.acknowledged}
+            </strong>
+            <div className="usage-bar">
+              <div className="usage-bar-fill disk" style={{ width: '50%' }} />
             </div>
-          </div>
-          <div className="panel" style={{ padding: '0.75rem 1rem' }}>
+          </button>
+          <button
+            type="button"
+            className="stat-card card-link"
+            style={{ textAlign: 'left' }}
+            onClick={() => {
+              setTab('alerts');
+              setStateFilter('resolved');
+            }}
+          >
             <small>Resolved</small>
-            <div style={{ fontSize: '1.35rem', fontWeight: 700 }}>
-              {alertsQuery.data.counts.resolved}
+            <strong style={{ color: 'var(--success)' }}>{alertsQuery.data.counts.resolved}</strong>
+            <div className="usage-bar">
+              <div className="usage-bar-fill mem" style={{ width: '100%' }} />
             </div>
-          </div>
+          </button>
         </div>
       )}
 

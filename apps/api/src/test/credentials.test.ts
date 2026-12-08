@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import type { Pool } from 'pg';
 import { CredentialsService, type CredentialPlaintext } from '../credentials/credentials.js';
-import type { KmsInterface, WrappedDataKey } from '../credentials/kms.js';
+import { VaultTransitKms, type KmsInterface, type WrappedDataKey } from '../credentials/kms.js';
 
 class MemoryKms implements KmsInterface {
   readonly provider = 'vault-transit' as const;
@@ -166,9 +166,26 @@ describe('CredentialsService envelope encryption', () => {
     const secrets = ['password=ULTRA-SENSITIVE', 'BEGIN RSA PRIVATE KEY'];
     const responseBody = JSON.stringify({ id: 'credential-id', keyVersion: 3, status: 'ok' });
     const logLine = 'Credential created; metadata={id,keyVersion}';
-    for (const secret of secrets) {
-      expect(responseBody).not.toContain(secret);
-      expect(logLine).not.toContain(secret);
+    for (const secretsItem of secrets) {
+      expect(responseBody).not.toContain(secretsItem);
+      expect(logLine).not.toContain(secretsItem);
+    }
+  });
+
+  it('includes Vault error details and recovery guidance when unwrap returns 400', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: false,
+      status: 400,
+      json: async () => ({ errors: ['cipher: message authentication failed'] }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const kms = new VaultTransitKms('http://127.0.0.1:8200', 'token', 'serverhub-credentials');
+      await expect(kms.unwrap({ ciphertext: 'vault:v1:stale', keyVersion: 1 })).rejects.toThrow(
+        /cipher: message authentication failed.*re-enter its SSH credentials/i,
+      );
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 });

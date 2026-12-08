@@ -41,11 +41,11 @@ type Session = {
 };
 
 const SEVERITY_COLOR: Record<Severity, string> = {
-  Critical: '#c93636',
-  High: '#e66c24',
-  Medium: '#d4940a',
-  Low: '#315efb',
-  Informational: '#64748b',
+  Critical: 'var(--danger)',
+  High: '#fb923c',
+  Medium: 'var(--warning)',
+  Low: 'var(--primary)',
+  Informational: 'var(--muted)',
 };
 
 export default function SecurityPage() {
@@ -251,12 +251,12 @@ export default function SecurityPage() {
 
   return (
     <section>
-      <div className="page-heading">
+      <div className="page-heading" style={{ marginBottom: '0.85rem' }}>
         <div>
-          <h1>Security & Compliance Center</h1>
+          <h1>Security &amp; Compliance Center</h1>
           <p>
-            Fleet-wide security findings, automated Linux & CVE scans, exportable audit reports, and
-            account 2FA security controls.
+            Scan Linux hosts for SSH/firewall/package risks, schedule checks, or set up Google
+            Authenticator 2FA.
           </p>
         </div>
         {topTab === 'fleet' && canRead && (
@@ -264,6 +264,7 @@ export default function SecurityPage() {
             {canScan && (
               <button
                 type="button"
+                className="sub-btn-tint"
                 disabled={runFleetScan.isPending}
                 onClick={() => runFleetScan.mutate()}
               >
@@ -271,47 +272,52 @@ export default function SecurityPage() {
               </button>
             )}
             <a
-              className="secondary"
+              className="btn-link secondary btn-sm"
               href={`${API_BASE_URL}/security/reports/export?format=csv&status=${statusFilter}${severityFilter ? `&severity=${encodeURIComponent(severityFilter)}` : ''}`}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                borderRadius: 8,
-                padding: '0.6rem 0.9rem',
-                textDecoration: 'none',
-              }}
             >
               Export CSV
             </a>
             <a
-              className="secondary"
+              className="btn-link secondary btn-sm"
               href={`${API_BASE_URL}/security/reports/export?format=markdown&status=${statusFilter}${severityFilter ? `&severity=${encodeURIComponent(severityFilter)}` : ''}`}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                borderRadius: 8,
-                padding: '0.6rem 0.9rem',
-                textDecoration: 'none',
-              }}
             >
-              Export Markdown
+              Export MD
             </a>
             <a
-              className="secondary"
+              className="btn-link secondary btn-sm"
               href={`${API_BASE_URL}/security/reports/export?format=json&status=${statusFilter}${severityFilter ? `&severity=${encodeURIComponent(severityFilter)}` : ''}`}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                borderRadius: 8,
-                padding: '0.6rem 0.9rem',
-                textDecoration: 'none',
-              }}
             >
               Export JSON
             </a>
           </div>
         )}
       </div>
+
+      {topTab === 'fleet' && (
+        <div className="sub-guide-strip">
+          <div className="sub-guide-step">
+            <span className="sub-guide-num">1</span>
+            <div>
+              <strong>Scan All Servers</strong>
+              <span>Checks SSH config, firewall rules, open ports, and CVEs.</span>
+            </div>
+          </div>
+          <div className="sub-guide-step">
+            <span className="sub-guide-num">2</span>
+            <div>
+              <strong>Review &amp; Fix</strong>
+              <span>Click any severity tile below to filter findings &amp; read steps.</span>
+            </div>
+          </div>
+          <div className="sub-guide-step">
+            <span className="sub-guide-num">3</span>
+            <div>
+              <strong>Schedule Auto-Scans</strong>
+              <span>Run automatic periodic checks across your fleet.</span>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="tab-bar" role="tablist" aria-label="Security module tabs">
         <button
@@ -321,7 +327,7 @@ export default function SecurityPage() {
           className={`tab-button ${topTab === 'fleet' ? 'active' : ''}`}
           onClick={() => setTopTab('fleet')}
         >
-          Fleet Findings & Scans ({findingsQuery.data?.counts.total ?? 0})
+          Fleet Findings &amp; Scans ({findingsQuery.data?.counts.total ?? 0})
         </button>
         <button
           type="button"
@@ -330,7 +336,7 @@ export default function SecurityPage() {
           className={`tab-button ${topTab === 'account' ? 'active' : ''}`}
           onClick={() => setTopTab('account')}
         >
-          Account 2FA & Sessions
+          Account 2FA &amp; Sessions
         </button>
       </div>
 
@@ -349,14 +355,27 @@ export default function SecurityPage() {
                   ['Low', findingsQuery.data.counts.low],
                   ['Informational', findingsQuery.data.counts.informational],
                 ] as Array<[Severity, number]>
-              ).map(([sev, count]) => (
-                <div key={sev} className="panel" style={{ padding: '0.75rem 1rem' }}>
-                  <small>{sev}</small>
-                  <div style={{ fontSize: '1.35rem', fontWeight: 700, color: SEVERITY_COLOR[sev] }}>
-                    {count}
-                  </div>
-                </div>
-              ))}
+              ).map(([sev, count]) => {
+                const selected = severityFilter === sev;
+                return (
+                  <button
+                    key={sev}
+                    type="button"
+                    className="stat-card card-link"
+                    style={{
+                      textAlign: 'left',
+                      borderColor: selected ? SEVERITY_COLOR[sev] : undefined,
+                    }}
+                    onClick={() => setSeverityFilter(selected ? '' : sev)}
+                  >
+                    <small>{sev}</small>
+                    <strong style={{ color: SEVERITY_COLOR[sev] }}>{count}</strong>
+                    <span className="muted" style={{ fontSize: '0.76rem' }}>
+                      {selected ? 'Showing only this level (click to reset)' : 'Click to filter'}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           )}
 

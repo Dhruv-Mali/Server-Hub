@@ -441,28 +441,42 @@ export default function BulkOperationsPage() {
 
   return (
     <section>
-      <div className="page-heading">
+      <div className="page-heading" style={{ marginBottom: '0.85rem' }}>
         <div>
           <h1>Bulk Fleet Operations</h1>
           <p>
-            Preview target impact (with production highlighting), confirm with a single-use signed
-            approval token, and execute queued per-server jobs with live streaming output.
+            Run commands, install packages, update OS packages, or restart services on multiple
+            servers at once.
           </p>
         </div>
         <div className="actions">
-          <Link
-            href="/servers"
-            className="secondary"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              borderRadius: 8,
-              padding: '0.65rem 0.9rem',
-              textDecoration: 'none',
-            }}
-          >
+          <Link href="/servers" className="btn-link secondary btn-sm">
             ← Back to Servers
           </Link>
+        </div>
+      </div>
+
+      <div className="sub-guide-strip">
+        <div className="sub-guide-step">
+          <span className="sub-guide-num">1</span>
+          <div>
+            <strong>Pick Action &amp; Hosts</strong>
+            <span>Choose what to run and tick your target servers.</span>
+          </div>
+        </div>
+        <div className="sub-guide-step">
+          <span className="sub-guide-num">2</span>
+          <div>
+            <strong>Preview Impact</strong>
+            <span>Check Production warnings before anything changes.</span>
+          </div>
+        </div>
+        <div className="sub-guide-step">
+          <span className="sub-guide-num">3</span>
+          <div>
+            <strong>Execute &amp; Watch Live</strong>
+            <span>Track per-server output and exit codes in real time.</span>
+          </div>
         </div>
       </div>
 
@@ -471,46 +485,83 @@ export default function BulkOperationsPage() {
 
       {/* Step 1: Configure Operation & Select Targets */}
       <div className="panel" style={{ marginBottom: 16 }}>
-        <h2 style={{ marginTop: 0 }}>1. Configure Operation & Target Servers</h2>
+        <h2 style={{ marginTop: 0 }}>1. What do you want to run?</h2>
 
-        <div className="grid-2" style={{ gap: 12 }}>
-          <div>
-            <label>Operation Type</label>
-            <select
-              value={operationType}
-              onChange={(e) => {
+        <div className="sub-choice-grid" style={{ marginBottom: 14 }}>
+          {(canScripts || canFreeform) && (
+            <button
+              type="button"
+              className={`sub-choice-card ${operationType === 'command' ? 'active' : ''}`}
+              onClick={() => {
                 setPreview(null);
-                setOperationType(e.target.value as BulkOperationType);
+                setOperationType('command');
               }}
             >
-              {(canScripts || canFreeform) && <option value="command">Command Execution</option>}
-              {canPackages && <option value="package_install">Package Install</option>}
-              {canPackages && <option value="system_updates">System Updates</option>}
-              {canServices && <option value="service_restart">Service Restart</option>}
-            </select>
-          </div>
-          <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end' }}>
-            <div style={{ flex: 1 }}>
-              <label>Concurrency Limit (max simultaneous servers)</label>
-              <input
-                type="number"
-                min={1}
-                max={50}
-                value={concurrency}
-                onChange={(e) => setConcurrency(e.target.value)}
-              />
-            </div>
-            <label
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginBottom: 8 }}
+              <strong>Run Script / Command</strong>
+              <small>Execute a saved template or shell command</small>
+            </button>
+          )}
+          {canPackages && (
+            <button
+              type="button"
+              className={`sub-choice-card ${operationType === 'package_install' ? 'active' : ''}`}
+              onClick={() => {
+                setPreview(null);
+                setOperationType('package_install');
+              }}
             >
-              <input
-                type="checkbox"
-                checked={stopOnFailure}
-                onChange={(e) => setStopOnFailure(e.target.checked)}
-              />
-              Stop on first failure
-            </label>
-          </div>
+              <strong>Install Packages</strong>
+              <small>Install APT or DNF packages across servers</small>
+            </button>
+          )}
+          {canPackages && (
+            <button
+              type="button"
+              className={`sub-choice-card ${operationType === 'system_updates' ? 'active' : ''}`}
+              onClick={() => {
+                setPreview(null);
+                setOperationType('system_updates');
+              }}
+            >
+              <strong>System Updates</strong>
+              <small>Upgrade OS packages cleanly</small>
+            </button>
+          )}
+          {canServices && (
+            <button
+              type="button"
+              className={`sub-choice-card ${operationType === 'service_restart' ? 'active' : ''}`}
+              onClick={() => {
+                setPreview(null);
+                setOperationType('service_restart');
+              }}
+            >
+              <strong>Restart Service</strong>
+              <small>Restart a systemd unit (e.g. nginx, docker)</small>
+            </button>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            Max parallel servers:
+            <input
+              type="number"
+              min={1}
+              max={50}
+              value={concurrency}
+              onChange={(e) => setConcurrency(e.target.value)}
+              style={{ width: 80 }}
+            />
+          </label>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={stopOnFailure}
+              onChange={(e) => setStopOnFailure(e.target.checked)}
+            />
+            Stop on first failure
+          </label>
         </div>
 
         {operationType === 'command' && (
@@ -674,15 +725,23 @@ export default function BulkOperationsPage() {
             }}
           >
             <strong>Target Selection ({selectedServerIds.length} selected)</strong>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <select value={envFilter} onChange={(e) => setEnvFilter(e.target.value)}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <select
+                value={envFilter}
+                onChange={(e) => setEnvFilter(e.target.value)}
+                style={{ width: 'auto', minWidth: 145 }}
+              >
                 <option value="">All Environments</option>
                 <option value="Production">Production</option>
                 <option value="Development">Development</option>
                 <option value="Testing">Testing</option>
                 <option value="Backup">Backup</option>
               </select>
-              <select value={groupFilter} onChange={(e) => setGroupFilter(e.target.value)}>
+              <select
+                value={groupFilter}
+                onChange={(e) => setGroupFilter(e.target.value)}
+                style={{ width: 'auto', minWidth: 135 }}
+              >
                 <option value="">All Groups</option>
                 {(groupsQuery.data ?? []).map((g) => (
                   <option key={g.id} value={g.id}>
@@ -690,7 +749,11 @@ export default function BulkOperationsPage() {
                   </option>
                 ))}
               </select>
-              <select value={tagFilter} onChange={(e) => setTagFilter(e.target.value)}>
+              <select
+                value={tagFilter}
+                onChange={(e) => setTagFilter(e.target.value)}
+                style={{ width: 'auto', minWidth: 125 }}
+              >
                 <option value="">All Tags</option>
                 {(tagsQuery.data ?? []).map((t) => (
                   <option key={t.id} value={t.id}>

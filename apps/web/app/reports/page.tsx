@@ -164,12 +164,12 @@ export default function ReportsPage() {
 
   return (
     <section>
-      <div className="page-heading">
+      <div className="page-heading" style={{ marginBottom: '0.85rem' }}>
         <div>
-          <h1>Reports (PDF & CSV)</h1>
+          <h1>Reports (PDF &amp; CSV)</h1>
           <p>
-            Generate on-demand or scheduled PDF and CSV reports for Fleet Health, Security Posture,
-            Patch Status, and Audit Activity.
+            Export instant PDF or CSV reports of server health, security posture, OS updates, or
+            audit activity.
           </p>
         </div>
         <div className="actions">
@@ -177,17 +177,34 @@ export default function ReportsPage() {
             href={`${API_BASE_URL}/docs`}
             target="_blank"
             rel="noreferrer"
-            className="secondary"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              borderRadius: 8,
-              padding: '0.65rem 0.9rem',
-              textDecoration: 'none',
-            }}
+            className="btn-link secondary btn-sm"
           >
             OpenAPI Docs ↗
           </a>
+        </div>
+      </div>
+
+      <div className="sub-guide-strip">
+        <div className="sub-guide-step">
+          <span className="sub-guide-num">1</span>
+          <div>
+            <strong>Choose Report &amp; Format</strong>
+            <span>Pick Fleet Health, Security, Patches, or Audit in PDF or CSV.</span>
+          </div>
+        </div>
+        <div className="sub-guide-step">
+          <span className="sub-guide-num">2</span>
+          <div>
+            <strong>Download or Archive</strong>
+            <span>Download immediately or save an artifact copy in ServerHub.</span>
+          </div>
+        </div>
+        <div className="sub-guide-step">
+          <span className="sub-guide-num">3</span>
+          <div>
+            <strong>Automate Delivery</strong>
+            <span>Optional daily/weekly scheduled report runs below.</span>
+          </div>
         </div>
       </div>
 
@@ -198,8 +215,8 @@ export default function ReportsPage() {
       <div className="panel" style={{ marginBottom: 16 }}>
         <h2 style={{ marginTop: 0 }}>Generate On-Demand Report</h2>
         <div className="grid-2" style={{ gap: 12 }}>
-          <div>
-            <label>Report Type</label>
+          <label>
+            Report Type
             <select
               value={reportType}
               onChange={(e) => setReportType(e.target.value as ReportType)}
@@ -211,31 +228,28 @@ export default function ReportsPage() {
                 <option value="audit_activity">{REPORT_LABELS.audit_activity}</option>
               )}
             </select>
-          </div>
-          <div>
-            <label>Format</label>
+          </label>
+          <label>
+            Format
             <select value={format} onChange={(e) => setFormat(e.target.value as ReportFormat)}>
               <option value="pdf">PDF (.pdf)</option>
               <option value="csv">CSV (.csv)</option>
             </select>
-          </div>
+          </label>
         </div>
         <div style={{ marginTop: 12, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <button disabled={generateMutation.isPending} onClick={() => generateMutation.mutate()}>
+          <button
+            className="sub-btn-tint"
+            disabled={generateMutation.isPending}
+            onClick={() => generateMutation.mutate()}
+          >
             {generateMutation.isPending ? 'Generating...' : 'Generate & Save Artifact'}
           </button>
           <a
             href={`${API_BASE_URL}/reports/export?type=${encodeURIComponent(reportType)}&format=${encodeURIComponent(format)}`}
             target="_blank"
             rel="noreferrer"
-            className="secondary"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              borderRadius: 8,
-              padding: '0.65rem 0.9rem',
-              textDecoration: 'none',
-            }}
+            className="btn-link secondary"
           >
             Direct Download ({format.toUpperCase()})
           </a>

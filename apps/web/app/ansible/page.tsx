@@ -406,18 +406,17 @@ export default function AnsiblePage() {
 
   return (
     <section>
-      <div className="page-heading">
+      <div className="page-heading" style={{ marginBottom: '0.85rem' }}>
         <div>
-          <h1>Ansible Playbooks & Dynamic Inventory</h1>
+          <h1>Ansible Playbooks &amp; Dynamic Inventory</h1>
           <p>
-            Store playbooks, generate dynamic inventory from selected servers, execute in an
-            isolated container with ephemeral credentials removed after every run, and verify with
-            check mode before real execution.
+            Automate tasks across multiple servers safely using YAML playbooks and live inventory.
           </p>
         </div>
         <div className="actions">
           {canManage && (
             <button
+              className="sub-btn-tint"
               onClick={() => {
                 setErrorMsg('');
                 setNotice('');
@@ -433,6 +432,30 @@ export default function AnsiblePage() {
               + New Playbook
             </button>
           )}
+        </div>
+      </div>
+
+      <div className="sub-guide-strip">
+        <div className="sub-guide-step">
+          <span className="sub-guide-num">1</span>
+          <div>
+            <strong>Pick Playbook &amp; Hosts</strong>
+            <span>Choose a playbook and tick which servers to include.</span>
+          </div>
+        </div>
+        <div className="sub-guide-step">
+          <span className="sub-guide-num">2</span>
+          <div>
+            <strong>Run Dry Check (--check)</strong>
+            <span>Test what would change without modifying any server.</span>
+          </div>
+        </div>
+        <div className="sub-guide-step">
+          <span className="sub-guide-num">3</span>
+          <div>
+            <strong>Approve &amp; Apply</strong>
+            <span>Confirm to run for real in an isolated container.</span>
+          </div>
         </div>
       </div>
 

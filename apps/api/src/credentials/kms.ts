@@ -37,7 +37,17 @@ export class VaultTransitKms implements KmsInterface {
       signal: AbortSignal.timeout(10_000),
     });
     if (!response.ok) {
-      throw new KmsHttpError(response.status, `KMS operation failed (${response.status})`);
+      let detail = '';
+      try {
+        const errJson = (await response.json()) as { errors?: unknown };
+        if (Array.isArray(errJson.errors) && errJson.errors.length > 0) {
+          detail = errJson.errors.map((e) => String(e)).join('; ');
+        }
+      } catch {
+        // Ignore non-JSON error bodies
+      }
+      const suffix = detail ? `: ${detail}` : '';
+      throw new KmsHttpError(response.status, `KMS operation failed (${response.status})${suffix}`);
     }
     const json = (await response.json()) as {
       data?: { ciphertext?: string; plaintext?: string; latest_version?: number };
@@ -67,9 +77,20 @@ export class VaultTransitKms implements KmsInterface {
   }
 
   async unwrap(wrapped: WrappedDataKey): Promise<Buffer> {
-    const data = await this.post(`transit/decrypt/${encodeURIComponent(this.keyName)}`, {
-      ciphertext: wrapped.ciphertext,
-    });
+    let data;
+    try {
+      data = await this.post(`transit/decrypt/${encodeURIComponent(this.keyName)}`, {
+        ciphertext: wrapped.ciphertext,
+      });
+    } catch (error) {
+      if (error instanceof KmsHttpError && error.status === 400) {
+        throw new KmsHttpError(
+          400,
+          `${error.message}. Vault could not decrypt this saved credential (this happens if Vault dev mode restarted and lost its in-memory key). Edit the server and re-enter its SSH credentials.`,
+        );
+      }
+      throw error;
+    }
     if (!data?.plaintext) throw new Error('KMS returned no data key');
     return Buffer.from(data.plaintext, 'base64');
   }

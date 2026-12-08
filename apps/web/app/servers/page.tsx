@@ -94,6 +94,11 @@ export default function ServersPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [editing, setEditing] = useState<ServerRow | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ServerRow | null>(null);
+  const [deleteGroupTarget, setDeleteGroupTarget] = useState<GroupItem | null>(null);
+  const [deleteTagTarget, setDeleteTagTarget] = useState<TagItem | null>(null);
+  const [showGroupForm, setShowGroupForm] = useState(false);
+  const [showTagForm, setShowTagForm] = useState(false);
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [importNotice, setImportNotice] = useState('');
   const [rowTestNotice, setRowTestNotice] = useState('');
   const [rowTestError, setRowTestError] = useState('');
@@ -165,7 +170,22 @@ export default function ServersPage() {
       }),
     onSuccess: () => {
       setNewGroupName('');
+      setNewGroupParentId('');
+      setShowGroupForm(false);
       void queryClient.invalidateQueries({ queryKey: ['server-groups'] });
+    },
+  });
+
+  const deleteGroupMutation = useMutation({
+    mutationFn: (groupId: string) => apiFetch(`/server-groups/${groupId}`, { method: 'DELETE' }),
+    onSuccess: (_res, groupId) => {
+      setDeleteGroupTarget(null);
+      if (selectedGroupId === groupId) {
+        setSelectedGroupId('');
+        setPage(1);
+      }
+      void queryClient.invalidateQueries({ queryKey: ['server-groups'] });
+      void queryClient.invalidateQueries({ queryKey: ['servers'] });
     },
   });
 
@@ -177,7 +197,21 @@ export default function ServersPage() {
       }),
     onSuccess: () => {
       setNewTagName('');
+      setShowTagForm(false);
       void queryClient.invalidateQueries({ queryKey: ['tags'] });
+    },
+  });
+
+  const deleteTagMutation = useMutation({
+    mutationFn: (tagId: string) => apiFetch(`/tags/${tagId}`, { method: 'DELETE' }),
+    onSuccess: (_res, tagId) => {
+      setDeleteTagTarget(null);
+      if (selectedTagId === tagId) {
+        setSelectedTagId('');
+        setPage(1);
+      }
+      void queryClient.invalidateQueries({ queryKey: ['tags'] });
+      void queryClient.invalidateQueries({ queryKey: ['servers'] });
     },
   });
 
@@ -339,7 +373,7 @@ export default function ServersPage() {
     }
   };
 
-  const handleRowDragStart = (event: DragEvent<HTMLTableRowElement>, serverId: string) => {
+  const handleRowDragStart = (event: DragEvent<HTMLElement>, serverId: string) => {
     const ids = selectedIds.includes(serverId) ? selectedIds : [serverId];
     event.dataTransfer.setData('application/x-serverhub-servers', JSON.stringify(ids));
     event.dataTransfer.effectAllowed = 'copyMove';
@@ -422,235 +456,396 @@ export default function ServersPage() {
                 +
               </button>
             )}
+            {canWrite && (
+              <button
+                type="button"
+                className="tree-delete"
+                title={`Delete group ${node.name}`}
+                aria-label={`Delete group ${node.name}`}
+                onClick={() => setDeleteGroupTarget(node)}
+              >
+                ×
+              </button>
+            )}
           </div>
           {hasChildren && !collapsed && renderTreeNodes(node.children, depth + 1)}
         </div>
       );
     });
 
+  const folderTones = ['emerald', 'amber', 'violet', ''] as const;
+  const allGroups = groupsQuery.data ?? [];
+
+  function triggerRowTest(server: ServerRow) {
+    setRowTestNotice('');
+    setRowTestError('');
+    void apiFetch<TestResult>('/servers/test-connection', {
+      method: 'POST',
+      body: JSON.stringify({ serverId: server.id }),
+    })
+      .then((res) => {
+        if (res.status === 'connected') {
+          setRowTestNotice(`Connected to ${server.name}${res.os?.os ? ` (${res.os.os})` : ''}.`);
+        } else {
+          setRowTestNotice(
+            `${server.name}: host key confirmation required (${res.fingerprint}). Open Edit or Overview to confirm.`,
+          );
+        }
+        return queryClient.invalidateQueries({ queryKey: ['servers'] });
+      })
+      .catch((err: unknown) => {
+        setRowTestError(
+          `${server.name}: ${err instanceof Error ? err.message : 'SSH test failed'}`,
+        );
+      });
+  }
+
   return (
-    <section>
-      <div className="page-heading">
-        <div>
-          <h1>Servers</h1>
-          <p>
-            Organize by groups, projects, environments, categories &amp; tags · drag rows onto
-            groups to assign
-          </p>
-        </div>
-        {canWrite && (
-          <div className="actions">
-            <button className="secondary" onClick={() => setImportOpen(true)}>
-              Bulk Import (CSV / Excel)
-            </button>
-            <button onClick={() => setWizardOpen(true)}>Add server</button>
+    <section style={{ display: 'grid', gap: '1rem' }}>
+      {/* Submarine-style All servers top toolbar */}
+      <div
+        className="page-heading"
+        style={{ flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+          <span className="sub-icon-box" style={{ width: 32, height: 32, borderRadius: 8 }}>
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+            >
+              <rect x="3" y="4" width="18" height="7" rx="2" />
+              <rect x="3" y="13" width="18" height="7" rx="2" />
+            </svg>
+          </span>
+          <div>
+            <h1 style={{ margin: 0, fontSize: '1.35rem' }}>
+              {selectedGroupId
+                ? (allGroups.find((g) => g.id === selectedGroupId)?.name ?? 'All servers')
+                : 'All servers'}
+            </h1>
           </div>
-        )}
+          {selectedGroupId && (
+            <button
+              type="button"
+              className="secondary btn-sm"
+              onClick={() => {
+                setSelectedGroupId('');
+                setPage(1);
+              }}
+            >
+              ← All servers
+            </button>
+          )}
+        </div>
+
+        <div className="actions" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
+          <input
+            aria-label="Search servers"
+            placeholder="Search servers..."
+            value={search}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setPage(1);
+            }}
+            style={{ width: 220 }}
+          />
+          <div className="sub-view-toggle" role="group" aria-label="View mode">
+            <button
+              type="button"
+              className={`sub-view-btn ${viewMode === 'grid' ? 'active' : ''}`}
+              onClick={() => setViewMode('grid')}
+              title="Card Grid View"
+            >
+              Grid
+            </button>
+            <button
+              type="button"
+              className={`sub-view-btn ${viewMode === 'list' ? 'active' : ''}`}
+              onClick={() => setViewMode('list')}
+              title="Table List View"
+            >
+              List
+            </button>
+          </div>
+          {canWrite && (
+            <>
+              <button
+                type="button"
+                className="sub-btn-tint btn-sm"
+                onClick={() => setShowGroupForm((v) => !v)}
+              >
+                {showGroupForm ? 'Close folder' : '+ Add folder'}
+              </button>
+              <button
+                type="button"
+                className="sub-btn-amber btn-sm"
+                onClick={() => setImportOpen(true)}
+              >
+                Import CSV
+              </button>
+              <button type="button" className="btn-sm" onClick={() => setWizardOpen(true)}>
+                + Add server
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {importNotice && <div className="success-state">{importNotice}</div>}
       {rowTestNotice && <div className="success-state">{rowTestNotice}</div>}
       {rowTestError && <div className="error-state">{rowTestError}</div>}
 
-      <div className="org-layout">
-        <aside className="org-sidebar">
-          <div className="org-panel">
-            <div className="org-panel-header">
-              <strong>Groups &amp; Projects</strong>
-              {selectedGroupId && (
+      {/* Collapsible Add Folder bar */}
+      {canWrite && showGroupForm && (
+        <form
+          className="panel"
+          style={{ display: 'flex', flexWrap: 'wrap', gap: '0.65rem', alignItems: 'center' }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (newGroupName.trim()) createGroupMutation.mutate();
+          }}
+        >
+          <input
+            aria-label="New group name"
+            placeholder="Folder / group name (e.g. Production, Home lab)"
+            value={newGroupName}
+            onChange={(e) => setNewGroupName(e.target.value)}
+            style={{ flex: '1 1 220px' }}
+          />
+          <select
+            aria-label="New group kind"
+            value={newGroupKind}
+            onChange={(e) => setNewGroupKind(e.target.value as 'group' | 'project' | 'category')}
+            style={{ width: 'auto', minWidth: 130 }}
+          >
+            <option value="group">Group</option>
+            <option value="project">Project</option>
+            <option value="category">Category</option>
+          </select>
+          <select
+            aria-label="Parent group"
+            value={newGroupParentId}
+            onChange={(e) => setNewGroupParentId(e.target.value)}
+            style={{ width: 'auto', minWidth: 160 }}
+          >
+            <option value="">Root folder</option>
+            {allGroups.map((g) => (
+              <option key={g.id} value={g.id}>
+                Inside: {g.name}
+              </option>
+            ))}
+          </select>
+          <button type="submit" disabled={!newGroupName.trim() || createGroupMutation.isPending}>
+            {createGroupMutation.isPending ? 'Creating...' : 'Create Folder'}
+          </button>
+        </form>
+      )}
+
+      {/* Submarine-style Folder Cards Row */}
+      {allGroups.length > 0 && (
+        <div className="sub-folder-grid">
+          {allGroups.map((grp, idx) => {
+            const active = selectedGroupId === grp.id;
+            const tone = folderTones[idx % folderTones.length] ?? '';
+            return (
+              <div
+                key={grp.id}
+                className={`sub-folder-card ${active ? 'active' : ''} ${dragOverGroupId === grp.id ? 'drag-over' : ''}`}
+                onClick={() => {
+                  setSelectedGroupId(active ? '' : grp.id);
+                  setPage(1);
+                }}
+                onDragOver={(e) => {
+                  if (!canWrite) return;
+                  e.preventDefault();
+                  setDragOverGroupId(grp.id);
+                }}
+                onDragLeave={() => setDragOverGroupId(null)}
+                onDrop={(e) => handleGroupDrop(e, grp.id)}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: 0 }}>
+                  <span className={`sub-icon-box ${tone}`}>
+                    <svg
+                      width="18"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.9"
+                    >
+                      <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                    </svg>
+                  </span>
+                  <div style={{ minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontWeight: 650,
+                        fontSize: '0.94rem',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {grp.name}
+                    </div>
+                    <small className="muted" style={{ fontSize: '0.76rem' }}>
+                      {grp.server_count ?? 0} server{(grp.server_count ?? 0) === 1 ? '' : 's'}
+                    </small>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                  <span className="sub-count-pill">{grp.server_count ?? 0}</span>
+                  {canWrite && (
+                    <button
+                      type="button"
+                      className="tree-delete"
+                      title={`Delete folder ${grp.name}`}
+                      aria-label={`Delete group ${grp.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDeleteGroupTarget(grp);
+                      }}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Compact Filters & Tags Strip */}
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: '0.65rem',
+        }}
+      >
+        <div className="tag-cloud" style={{ alignItems: 'center' }}>
+          {(tagsQuery.data ?? []).map((tag) => {
+            const active = selectedTagId === tag.id;
+            return (
+              <span key={tag.id} className={`tag-pill-group ${active ? 'active' : ''}`}>
                 <button
                   type="button"
-                  className="tree-assign"
+                  className={`tag-pill ${active ? 'active' : ''}`}
                   onClick={() => {
-                    setSelectedGroupId('');
+                    setSelectedTagId(active ? '' : tag.id);
                     setPage(1);
                   }}
                 >
-                  Clear
+                  <i style={{ background: tag.color }} />
+                  {tag.name} ({tag.server_count ?? 0})
                 </button>
-              )}
-            </div>
+                {canWrite && !tag.is_system && (
+                  <button
+                    type="button"
+                    className="tag-delete-btn"
+                    title={`Delete tag ${tag.name}`}
+                    aria-label={`Delete tag ${tag.name}`}
+                    onClick={() => setDeleteTagTarget(tag)}
+                  >
+                    ×
+                  </button>
+                )}
+              </span>
+            );
+          })}
+          {canWrite && !showTagForm && (
             <button
               type="button"
-              className={`tree-all-btn ${selectedGroupId === '' ? 'active' : ''}`}
-              onClick={() => {
-                setSelectedGroupId('');
-                setPage(1);
-              }}
+              className="secondary btn-sm"
+              style={{ borderRadius: 999 }}
+              onClick={() => setShowTagForm(true)}
             >
-              All servers
+              + Tag
             </button>
-            <div className="tree-list">{renderTreeNodes(groupTree)}</div>
-
-            {canWrite && (
-              <form
-                className="org-mini-form"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (newGroupName.trim()) createGroupMutation.mutate();
-                }}
+          )}
+          {canWrite && showTagForm && (
+            <form
+              style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center' }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (newTagName.trim()) createTagMutation.mutate();
+              }}
+            >
+              <input
+                aria-label="New tag name"
+                placeholder="Tag name"
+                value={newTagName}
+                onChange={(e) => setNewTagName(e.target.value)}
+                style={{ width: 130, padding: '0.3rem 0.55rem', fontSize: '0.8rem' }}
+              />
+              <button
+                type="submit"
+                className="btn-sm"
+                disabled={!newTagName.trim() || createTagMutation.isPending}
               >
-                <input
-                  aria-label="New group name"
-                  placeholder="New group / project"
-                  value={newGroupName}
-                  onChange={(e) => setNewGroupName(e.target.value)}
-                />
-                <div className="actions">
-                  <select
-                    aria-label="New group kind"
-                    value={newGroupKind}
-                    onChange={(e) =>
-                      setNewGroupKind(e.target.value as 'group' | 'project' | 'category')
-                    }
-                  >
-                    <option value="group">Group</option>
-                    <option value="project">Project</option>
-                    <option value="category">Category</option>
-                  </select>
-                  <select
-                    aria-label="Parent group"
-                    value={newGroupParentId}
-                    onChange={(e) => setNewGroupParentId(e.target.value)}
-                  >
-                    <option value="">Root</option>
-                    {(groupsQuery.data ?? []).map((g) => (
-                      <option key={g.id} value={g.id}>
-                        Inside: {g.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <button
-                  type="submit"
-                  className="secondary"
-                  disabled={!newGroupName.trim() || createGroupMutation.isPending}
-                >
-                  Add group
-                </button>
-              </form>
-            )}
-          </div>
-
-          <div className="org-panel">
-            <div className="org-panel-header">
-              <strong>Tags</strong>
-              {selectedTagId && (
-                <button
-                  type="button"
-                  className="tree-assign"
-                  onClick={() => {
-                    setSelectedTagId('');
-                    setPage(1);
-                  }}
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-            <div className="tag-cloud">
-              {(tagsQuery.data ?? []).map((tag) => {
-                const active = selectedTagId === tag.id;
-                return (
-                  <button
-                    key={tag.id}
-                    type="button"
-                    className={`tag-pill ${active ? 'active' : ''}`}
-                    onClick={() => {
-                      setSelectedTagId(active ? '' : tag.id);
-                      setPage(1);
-                    }}
-                  >
-                    <i style={{ background: tag.color }} />
-                    {tag.name} ({tag.server_count ?? 0})
-                  </button>
-                );
-              })}
-            </div>
-            {canWrite && (
-              <form
-                className="org-mini-form"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (newTagName.trim()) createTagMutation.mutate();
-                }}
+                Add
+              </button>
+              <button
+                type="button"
+                className="secondary btn-sm"
+                onClick={() => setShowTagForm(false)}
               >
-                <div className="actions">
-                  <input
-                    aria-label="New tag name"
-                    placeholder="Custom tag"
-                    value={newTagName}
-                    onChange={(e) => setNewTagName(e.target.value)}
-                  />
-                  <button
-                    type="submit"
-                    className="secondary"
-                    disabled={!newTagName.trim() || createTagMutation.isPending}
-                  >
-                    Add
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        </aside>
+                ×
+              </button>
+            </form>
+          )}
+        </div>
 
+        <div className="actions">
+          <select
+            aria-label="Filter status"
+            value={status}
+            onChange={(event) => {
+              setStatus(event.target.value);
+              setPage(1);
+            }}
+            style={{ width: 'auto', minWidth: 135 }}
+          >
+            <option value="">All statuses</option>
+            <option value="online">Online</option>
+            <option value="offline">Offline</option>
+            <option value="unknown">Unknown</option>
+            <option value="maintenance">Maintenance</option>
+          </select>
+          <select
+            aria-label="Filter environment"
+            value={environment}
+            onChange={(event) => {
+              setEnvironment(event.target.value);
+              setPage(1);
+            }}
+            style={{ width: 'auto', minWidth: 150 }}
+          >
+            <option value="">All environments</option>
+            <option value="Production">Production</option>
+            <option value="Development">Development</option>
+            <option value="Testing">Testing</option>
+            <option value="Backup">Backup</option>
+          </select>
+        </div>
+      </div>
+
+      {/* Collapsible nested tree when groups have sub-folders */}
+      {groupTree.some((g) => g.children.length > 0) && (
+        <div className="panel" style={{ padding: '0.75rem 1rem' }}>
+          <div className="tree-list">{renderTreeNodes(groupTree)}</div>
+        </div>
+      )}
+
+      <div>
         <div className="org-main">
-          <div className="toolbar servers-filters">
-            <input
-              aria-label="Search servers"
-              placeholder="Search name, hostname, project, category"
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value);
-                setPage(1);
-              }}
-            />
-            <select
-              aria-label="Filter status"
-              value={status}
-              onChange={(event) => {
-                setStatus(event.target.value);
-                setPage(1);
-              }}
-            >
-              <option value="">All statuses</option>
-              <option value="online">Online</option>
-              <option value="offline">Offline</option>
-              <option value="unknown">Unknown</option>
-              <option value="maintenance">Maintenance</option>
-            </select>
-            <select
-              aria-label="Filter environment"
-              value={environment}
-              onChange={(event) => {
-                setEnvironment(event.target.value);
-                setPage(1);
-              }}
-            >
-              <option value="">All environments</option>
-              <option value="Production">Production</option>
-              <option value="Development">Development</option>
-              <option value="Testing">Testing</option>
-              <option value="Backup">Backup</option>
-            </select>
-            <select
-              aria-label="Filter tag"
-              value={selectedTagId}
-              onChange={(event) => {
-                setSelectedTagId(event.target.value);
-                setPage(1);
-              }}
-            >
-              <option value="">All tags</option>
-              {(tagsQuery.data ?? []).map((t) => (
-                <option key={t.id} value={t.id}>
-                  Tag: {t.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
           {canWrite && selectedIds.length > 0 && (
             <div className="bulk-bar">
               <strong>{selectedIds.length} selected</strong>
@@ -744,7 +939,218 @@ export default function ServersPage() {
             <div className="error-state">Unable to load servers: {serversQuery.error.message}</div>
           )}
 
-          {!serversQuery.isLoading && !serversQuery.isError && (
+          {!serversQuery.isLoading && !serversQuery.isError && viewMode === 'grid' && (
+            <>
+              <div className="sub-server-grid">
+                {visible.map((server, idx) => {
+                  const tone = folderTones[idx % folderTones.length] ?? '';
+                  const selected = selectedIds.includes(server.id);
+                  return (
+                    <div
+                      key={server.id}
+                      className="sub-server-card"
+                      draggable={canWrite}
+                      onDragStart={(e) => handleRowDragStart(e, server.id)}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'flex-start',
+                          gap: '0.65rem',
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.72rem',
+                            minWidth: 0,
+                            flex: 1,
+                          }}
+                        >
+                          <span
+                            className={`sub-icon-box ${tone}`}
+                            style={{
+                              fontFamily: 'var(--font-mono)',
+                              fontWeight: 700,
+                              fontSize: '0.82rem',
+                            }}
+                          >
+                            &gt;_
+                          </span>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <Link
+                              href={`/servers/${server.id}/overview`}
+                              style={{
+                                display: 'block',
+                                textDecoration: 'none',
+                                color: 'var(--text)',
+                                fontWeight: 650,
+                                fontSize: '0.96rem',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {server.name}
+                            </Link>
+                            <div className="sub-ssh-pill" style={{ marginTop: '0.2rem' }}>
+                              <span className="sub-proto-tag">SSH</span>
+                              <span>
+                                {server.username ? `${server.username}@` : ''}
+                                {server.hostname}:{server.port}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.45rem',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <span
+                            className={`sub-live-pill ${server.status === 'offline' ? 'off' : server.status !== 'online' ? 'warn' : ''}`}
+                          >
+                            ● {server.status}
+                          </span>
+                          {canWrite && (
+                            <input
+                              type="checkbox"
+                              className="sub-card-check"
+                              aria-label={`Select ${server.name}`}
+                              checked={selected}
+                              onChange={() => toggleSelect(server.id)}
+                            />
+                          )}
+                        </div>
+                      </div>
+
+                      {(server.environment ||
+                        (server.groups ?? []).length > 0 ||
+                        (server.tags ?? []).length > 0) && (
+                        <div className="chip-row">
+                          {server.environment && (
+                            <span className="badge">{server.environment}</span>
+                          )}
+                          {(server.groups ?? []).map((g) => (
+                            <span key={g.id} className="org-chip">
+                              {g.name}
+                            </span>
+                          ))}
+                          {(server.tags ?? []).map((t) => (
+                            <span key={t.id} className="org-chip tag">
+                              <i style={{ background: t.color }} />
+                              {t.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '0.45rem',
+                          paddingTop: '0.55rem',
+                          borderTop: '1px solid var(--border)',
+                        }}
+                      >
+                        <div className="actions" style={{ flexWrap: 'nowrap' }}>
+                          <Link
+                            href={`/servers/${server.id}/overview`}
+                            className="btn-link sub-btn-tint btn-sm"
+                          >
+                            Open
+                          </Link>
+                          {canTerminal && (
+                            <Link
+                              href={`/terminal?serverId=${server.id}`}
+                              className="btn-link secondary btn-sm"
+                            >
+                              Terminal
+                            </Link>
+                          )}
+                          <Link
+                            href={`/servers/${server.id}/logs`}
+                            className="btn-link secondary btn-sm"
+                          >
+                            Logs
+                          </Link>
+                        </div>
+                        <div className="actions" style={{ flexWrap: 'nowrap' }}>
+                          <select
+                            aria-label={`More actions for ${server.name}`}
+                            defaultValue=""
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              e.target.value = '';
+                              if (!val) return;
+                              if (val === 'action:test') {
+                                triggerRowTest(server);
+                              } else if (val === 'action:edit') {
+                                setEditing(server);
+                                setWizardOpen(true);
+                              } else if (val === 'action:delete') {
+                                setDeleteTarget(server);
+                              } else {
+                                router.push(val);
+                              }
+                            }}
+                            style={{
+                              width: 'auto',
+                              padding: '0.32rem 0.55rem',
+                              fontSize: '0.8rem',
+                            }}
+                          >
+                            <option value="">More...</option>
+                            {canExecute && <option value="action:test">Test SSH</option>}
+                            {canWrite && <option value="action:edit">Edit Server</option>}
+                            <option value={`/servers/${server.id}/files`}>Files (SFTP)</option>
+                            <option value={`/servers/${server.id}/services`}>Services</option>
+                            <option value={`/servers/${server.id}/packages`}>Packages</option>
+                            <option value={`/servers/${server.id}/network`}>
+                              Network &amp; Firewall
+                            </option>
+                            <option value={`/servers/${server.id}/security`}>Security</option>
+                            <option value={`/servers/${server.id}/cron`}>Cron Jobs</option>
+                            {canWrite && <option value="action:delete">Delete Server</option>}
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {visible.length === 0 && (
+                <div className="empty-state">No servers match the current filters.</div>
+              )}
+              <div className="pagination">
+                <button
+                  className="secondary"
+                  disabled={page === 1}
+                  onClick={() => setPage(page - 1)}
+                >
+                  Previous
+                </button>
+                <span>Page {page}</span>
+                <button
+                  className="secondary"
+                  disabled={page * pageSize >= rows.length}
+                  onClick={() => setPage(page + 1)}
+                >
+                  Next
+                </button>
+              </div>
+            </>
+          )}
+
+          {!serversQuery.isLoading && !serversQuery.isError && viewMode === 'list' && (
             <>
               <div className="table-wrap">
                 <table>
@@ -760,10 +1166,9 @@ export default function ServersPage() {
                           />
                         </th>
                       )}
-                      <th>Name</th>
+                      <th>Server</th>
                       <th>Host</th>
-                      <th>Env &amp; Org</th>
-                      <th>Groups &amp; Tags</th>
+                      <th>Environment &amp; Organization</th>
                       <th>Status</th>
                       <th>Actions</th>
                     </tr>
@@ -800,16 +1205,11 @@ export default function ServersPage() {
                             {server.hostname}:{server.port}
                           </code>
                         </td>
-                        <td>
-                          <div>{server.environment || '—'}</div>
-                          {(server.project || server.category) && (
-                            <small>
-                              {[server.project, server.category].filter(Boolean).join(' · ')}
-                            </small>
-                          )}
-                        </td>
-                        <td style={{ whiteSpace: 'normal', minWidth: 160 }}>
+                        <td style={{ whiteSpace: 'normal', minWidth: 180 }}>
                           <div className="chip-row">
+                            {server.environment && (
+                              <span className="badge">{server.environment}</span>
+                            )}
                             {(server.groups ?? []).map((g) => (
                               <span key={g.id} className="org-chip">
                                 {g.name}
@@ -821,6 +1221,9 @@ export default function ServersPage() {
                                 {t.name}
                               </span>
                             ))}
+                            {!server.environment &&
+                              !(server.groups ?? []).length &&
+                              !(server.tags ?? []).length && <span className="muted">—</span>}
                           </div>
                         </td>
                         <td>
@@ -832,9 +1235,9 @@ export default function ServersPage() {
                         <td className="actions">
                           <Link
                             href={`/servers/${server.id}/overview`}
-                            className="btn-link secondary btn-sm"
+                            className="btn-link primary btn-sm"
                           >
-                            Overview
+                            Open
                           </Link>
                           {canTerminal && (
                             <Link
@@ -844,12 +1247,6 @@ export default function ServersPage() {
                               Terminal
                             </Link>
                           )}
-                          <Link
-                            href={`/servers/${server.id}/files`}
-                            className="btn-link secondary btn-sm"
-                          >
-                            Files
-                          </Link>
                           <select
                             aria-label={`Manage ${server.name}`}
                             defaultValue=""
@@ -866,6 +1263,7 @@ export default function ServersPage() {
                           >
                             <option value="">Manage...</option>
                             <option value={`/servers/${server.id}/logs`}>System Logs</option>
+                            <option value={`/servers/${server.id}/files`}>Files (SFTP)</option>
                             <option value={`/servers/${server.id}/services`}>Services</option>
                             <option value={`/servers/${server.id}/packages`}>Packages</option>
                             <option value={`/servers/${server.id}/network`}>
@@ -987,6 +1385,24 @@ export default function ServersPage() {
           busy={deleteMutation.isPending}
           onCancel={() => setDeleteTarget(null)}
           onConfirm={() => deleteMutation.mutate(deleteTarget.id)}
+        />
+      )}
+      {deleteGroupTarget && (
+        <ConfirmDialog
+          title="Delete group"
+          message={`Delete group "${deleteGroupTarget.name}"? Servers in this group will not be deleted.`}
+          busy={deleteGroupMutation.isPending}
+          onCancel={() => setDeleteGroupTarget(null)}
+          onConfirm={() => deleteGroupMutation.mutate(deleteGroupTarget.id)}
+        />
+      )}
+      {deleteTagTarget && (
+        <ConfirmDialog
+          title="Delete custom tag"
+          message={`Delete tag "${deleteTagTarget.name}"? Servers with this tag will not be deleted.`}
+          busy={deleteTagMutation.isPending}
+          onCancel={() => setDeleteTagTarget(null)}
+          onConfirm={() => deleteTagMutation.mutate(deleteTagTarget.id)}
         />
       )}
     </section>
