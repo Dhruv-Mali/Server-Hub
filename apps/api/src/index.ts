@@ -12,7 +12,6 @@ import { registerAuditInterceptor } from './audit/interceptor.js';
 import { VaultTransitKms } from './credentials/kms.js';
 import { CredentialsService } from './credentials/credentials.js';
 import { registerCredentialRoutes } from './credentials/routes.js';
-import { SshGateway } from './credentials/ssh-gateway.js';
 import { startCredentialRotationJob } from './credentials/rotation.js';
 import { PooledSshGateway } from './servers/ssh-gateway.js';
 import { registerServerRoutes } from './servers/routes.js';
@@ -166,7 +165,6 @@ registerAuditInterceptor(app, pool);
 const kms = new VaultTransitKms(env.VAULT_ADDR, env.VAULT_TOKEN, env.VAULT_TRANSIT_KEY);
 await kms.ensureKey().catch(() => undefined);
 const credentials = new CredentialsService(pool, kms);
-new SshGateway(credentials);
 if (enableControlPlane) {
   registerCredentialRoutes(app, pool, credentials);
 }

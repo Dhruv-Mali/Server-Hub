@@ -24,10 +24,32 @@ Services:
 - API: http://localhost:3001
 - Prometheus: http://localhost:9090
 - Vault: http://localhost:8200
-- PostgreSQL: localhost:5432
+- PostgreSQL: `localhost:5432` (or `${POSTGRES_PORT}` from `.env`, e.g. `55432`)
 - Redis: localhost:6379
 - Ubuntu target: localhost:2222
 - Rocky Linux target: localhost:2223
+
+## Documentation
+
+| Guide                                              | Purpose                                                           |
+| -------------------------------------------------- | ----------------------------------------------------------------- |
+| [Services Guide](./docs/SERVICES_GUIDE.md)         | Step-by-step handbook for every ServerHub & Linux server service  |
+| [User Guide](./docs/USER_GUIDE.md)                 | Local setup, first login, 2FA, and dashboard walkthrough          |
+| [Production Deploy](./docs/PRODUCTION_DEPLOY.md)   | Production Docker Compose + GitHub Actions CI/CD deployment       |
+| [Architecture](./docs/ARCHITECTURE.md)             | System design, security model, and multi-tenant isolation         |
+| [Operations Runbook](./docs/operations-runbook.md) | Backup/restore, incident response, and Kubernetes Helm operations |
+| [Load Test Report](./docs/load-test-report.md)     | Multi-agent telemetry & API benchmark results                     |
+
+## Documentation
+
+| Guide                                              | Purpose                                                           |
+| -------------------------------------------------- | ----------------------------------------------------------------- |
+| [Services Guide](./docs/SERVICES_GUIDE.md)         | Step-by-step handbook for every ServerHub & Linux server service  |
+| [User Guide](./docs/USER_GUIDE.md)                 | Local setup, first login, 2FA, and dashboard walkthrough          |
+| [Production Deploy](./docs/PRODUCTION_DEPLOY.md)   | Production Docker Compose + GitHub Actions CI/CD deployment       |
+| [Architecture](./docs/ARCHITECTURE.md)             | System design, security model, and multi-tenant isolation         |
+| [Operations Runbook](./docs/operations-runbook.md) | Backup/restore, incident response, and Kubernetes Helm operations |
+| [Load Test Report](./docs/load-test-report.md)     | Multi-agent telemetry & API benchmark results                     |
 
 ## Health checks
 
