@@ -82,8 +82,53 @@ const DISALLOWED_UNIT_SUFFIXES = new Set([
 ]);
 
 const SERVICE_NAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,127}$/;
-const SINCE_PATTERN =
-  /^(?:[0-9]{1,5}\s*(?:s|sec|secs|m|min|mins|h|hour|hours|d|day|days)|today|yesterday|[0-9]{4}-[0-9]{2}-[0-9]{2}(?:[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2})?)?)$/;
+const SINCE_RELATIVE_PATTERN =
+  /^(?:-\s*)?([0-9]{1,5})\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hour|hours|d|day|days)(?:\s+ago)?$/i;
+const SINCE_ABSOLUTE_PATTERN =
+  /^(?:today|yesterday|[0-9]{4}-[0-9]{2}-[0-9]{2}(?:[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2})?)?)$/;
+
+const SINCE_UNIT_SINGULAR: Record<string, string> = {
+  s: 'second',
+  sec: 'second',
+  secs: 'second',
+  second: 'second',
+  seconds: 'second',
+  m: 'minute',
+  min: 'minute',
+  mins: 'minute',
+  minute: 'minute',
+  minutes: 'minute',
+  h: 'hour',
+  hour: 'hour',
+  hours: 'hour',
+  d: 'day',
+  day: 'day',
+  days: 'day',
+};
+
+/**
+ * Normalizes UI/API shorthand durations (e.g. `1h`, `15m`, `-6h`) into
+ * `systemd.time(7)` natural-language relative expressions (`1 hour ago`),
+ * which are accepted across all systemd `journalctl` versions.
+ */
+function normalizeJournalSince(raw: string): string {
+  const trimmed = raw.trim();
+  const relMatch = SINCE_RELATIVE_PATTERN.exec(trimmed);
+  if (relMatch) {
+    const amount = Number(relMatch[1]);
+    const unitKey = (relMatch[2] ?? '').toLowerCase();
+    const singularUnit = SINCE_UNIT_SINGULAR[unitKey];
+    if (!Number.isInteger(amount) || amount < 1 || !singularUnit) {
+      throw new CommandValidationError('Invalid journalctl since filter format');
+    }
+    const unitLabel = amount === 1 ? singularUnit : `${singularUnit}s`;
+    return `${amount} ${unitLabel} ago`;
+  }
+  if (SINCE_ABSOLUTE_PATTERN.test(trimmed)) {
+    return trimmed;
+  }
+  throw new CommandValidationError('Invalid journalctl since filter format');
+}
 
 export interface ValidatedServiceName {
   unitName: string;
@@ -222,11 +267,7 @@ export function validateJournalOptions(input: {
 
   let since: string | undefined;
   if (typeof input.since === 'string' && input.since.trim() !== '') {
-    const trimmed = input.since.trim();
-    if (!SINCE_PATTERN.test(trimmed)) {
-      throw new CommandValidationError('Invalid journalctl since filter format');
-    }
-    since = trimmed;
+    since = normalizeJournalSince(input.since);
   }
 
   let priority: JournalPriority | undefined;
@@ -255,10 +296,11 @@ export function buildServiceActionCommand(
 ): { command: string; service: ValidatedServiceName; action: ServiceAction } {
   const action = validateServiceAction(rawAction);
   const service = validateServiceName(rawServiceName);
+  const raw = `LANG=C systemctl ${action} '${service.unitName}'`;
   return {
     action,
     service,
-    command: `LANG=C systemctl ${action} '${service.unitName}'`,
+    command: `if [ "$(id -u)" -eq 0 ]; then ${raw}; else sudo -n ${raw}; fi`,
   };
 }
 
@@ -381,7 +423,8 @@ export function buildSystemLogsCommand(
     }
     baseCommand = parts.join(' ');
   } else if (source === 'dmesg') {
-    const rawCmd = '(LANG=C dmesg -T 2>/dev/null || LANG=C dmesg)';
+    const rawCmd =
+      '(LANG=C dmesg -T 2>/dev/null || sudo -n LANG=C dmesg -T 2>/dev/null || LANG=C dmesg)';
     baseCommand = search ? rawCmd : `${rawCmd} | tail -n ${validated.lines}`;
   } else {
     const candidateFiles: Record<'auth' | 'syslog' | 'dpkg', readonly [string, string]> = {
@@ -394,6 +437,8 @@ export function buildSystemLogsCommand(
     baseCommand = [
       `if [ -r '${primary}' ]; then tail -n ${readCount} '${primary}';`,
       `elif [ -r '${fallback}' ]; then tail -n ${readCount} '${fallback}';`,
+      `elif [ -f '${primary}' ] && sudo -n true 2>/dev/null; then sudo -n tail -n ${readCount} '${primary}';`,
+      `elif [ -f '${fallback}' ] && sudo -n true 2>/dev/null; then sudo -n tail -n ${readCount} '${fallback}';`,
       `else echo "Log file not found or unreadable (${primary} / ${fallback})" >&2; exit 2; fi`,
     ].join(' ');
   }

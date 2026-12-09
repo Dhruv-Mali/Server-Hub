@@ -70,7 +70,10 @@ describe('Service and process management, command templates, critical protection
       priority: 'err',
     });
     expect(safeLogs.command).toBe(
-      "LANG=C journalctl -u 'nginx.service' --no-pager -n 150 --output=short-iso --since '1h' -p err",
+      "LANG=C journalctl -u 'nginx.service' --no-pager -n 150 --output=short-iso --since '1 hour ago' -p err",
+    );
+    expect(buildSystemLogsCommand({ source: 'journal', lines: '100', since: '15m' }).command).toBe(
+      "LANG=C journalctl --no-pager --output=short-iso --since '15 minutes ago' -n 100",
     );
     expect(() => buildServiceLogsCommand('nginx', { lines: 100, since: "1h'; id #" })).toThrow(
       CommandValidationError,
@@ -231,25 +234,28 @@ describe('Service and process management, command templates, critical protection
         };
       }
 
-      if (command === "LANG=C systemctl stop 'nginx.service'") {
+      if (
+        command === "LANG=C systemctl stop 'nginx.service'" ||
+        command.includes("LANG=C systemctl stop 'nginx.service'")
+      ) {
         nginxActive = 'inactive';
         nginxSub = 'dead';
         return { exitCode: 0, stdout: '', stderr: '' };
       }
-      if (command === "LANG=C systemctl start 'nginx.service'") {
+      if (command.includes("LANG=C systemctl start 'nginx.service'")) {
         nginxActive = 'active';
         nginxSub = 'running';
         return { exitCode: 0, stdout: '', stderr: '' };
       }
-      if (command === "LANG=C systemctl disable 'nginx.service'") {
+      if (command.includes("LANG=C systemctl disable 'nginx.service'")) {
         nginxEnabled = 'disabled';
         return { exitCode: 0, stdout: '', stderr: '' };
       }
-      if (command === "LANG=C systemctl enable 'nginx.service'") {
+      if (command.includes("LANG=C systemctl enable 'nginx.service'")) {
         nginxEnabled = 'enabled';
         return { exitCode: 0, stdout: '', stderr: '' };
       }
-      if (command === "LANG=C systemctl restart 'sshd.service'") {
+      if (command.includes("LANG=C systemctl restart 'sshd.service'")) {
         return { exitCode: 0, stdout: '', stderr: '' };
       }
 

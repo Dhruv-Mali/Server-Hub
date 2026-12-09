@@ -50,13 +50,21 @@ interface ServiceLogsResponse {
 
 type ServiceAction = 'start' | 'stop' | 'restart' | 'enable' | 'disable';
 const DESTRUCTIVE_ACTIONS = new Set<ServiceAction>(['stop', 'restart', 'disable']);
+const APP_SERVICE_PATTERN =
+  /^(?:apache2?|httpd|nginx|tomcat\d*|catalina|solr\d*|jetty\d*|docker|containerd|postgresql(?:@.*)?|postgres|mysql|mysqld|mariadb|redis(?:-server)?|php[\d.]*-fpm|node|pm2.*|caddy|haproxy|traefik|varnish|supervisor|supervisord|memcached|mongod?|elasticsearch|opensearch|rabbitmq-server|grafana-server|prometheus|dspace.*)$/i;
+
+function isDetectedAppService(svc: SystemdServiceItem): boolean {
+  return APP_SERVICE_PATTERN.test(svc.name);
+}
 
 export function ServerServicesPanel({ serverId }: { serverId: string }) {
   const canRead = usePermission()('servers.read');
   const canManage = usePermission()('services.manage');
 
   const [search, setSearch] = useState('');
-  const [stateFilter, setStateFilter] = useState<'all' | 'active' | 'inactive' | 'failed'>('all');
+  const [stateFilter, setStateFilter] = useState<'all' | 'apps' | 'active' | 'inactive' | 'failed'>(
+    'all',
+  );
   const [refreshMs, setRefreshMs] = useState<number>(5000);
   const [actionNotice, setActionNotice] = useState('');
   const [actionError, setActionError] = useState('');
@@ -157,7 +165,9 @@ export function ServerServicesPanel({ serverId }: { serverId: string }) {
   }
 
   const allServices = servicesQuery.data?.services ?? [];
+  const detectedAppServices = allServices.filter(isDetectedAppService);
   const filteredServices = allServices.filter((svc) => {
+    if (stateFilter === 'apps' && !isDetectedAppService(svc)) return false;
     if (stateFilter === 'active' && svc.activeState !== 'active') return false;
     if (stateFilter === 'inactive' && svc.activeState === 'active') return false;
     if (stateFilter === 'failed' && svc.activeState !== 'failed') return false;
@@ -185,14 +195,14 @@ export function ServerServicesPanel({ serverId }: { serverId: string }) {
           onChange={(e) => setSearch(e.target.value)}
         />
         <div className="actions" style={{ flexWrap: 'wrap' }}>
-          {(['all', 'active', 'inactive', 'failed'] as const).map((st) => (
+          {(['all', 'apps', 'active', 'inactive', 'failed'] as const).map((st) => (
             <button
               key={st}
               type="button"
               className={stateFilter === st ? '' : 'secondary'}
               onClick={() => setStateFilter(st)}
             >
-              {st}
+              {st === 'apps' ? `app services (${detectedAppServices.length})` : st}
             </button>
           ))}
           <select
@@ -226,6 +236,108 @@ export function ServerServicesPanel({ serverId }: { serverId: string }) {
 
       {actionNotice && <div className="success-state">{actionNotice}</div>}
       {actionError && <div className="error-state">{actionError}</div>}
+
+      {detectedAppServices.length > 0 && (
+        <div className="panel" style={{ marginBottom: '0.85rem', display: 'grid', gap: '0.65rem' }}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '0.5rem',
+            }}
+          >
+            <div>
+              <strong>Detected Application Services ({detectedAppServices.length})</strong>
+              <p className="muted" style={{ margin: '0.15rem 0 0', fontSize: '0.82rem' }}>
+                Auto-discovered web, app, database, and runtime services on this server.
+              </p>
+            </div>
+          </div>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))',
+              gap: '0.65rem',
+            }}
+          >
+            {detectedAppServices.map((svc) => {
+              const isActive = svc.activeState === 'active';
+              const isFailed = svc.activeState === 'failed';
+              return (
+                <div
+                  key={`app-${svc.unit}`}
+                  style={{
+                    border: '1px solid var(--border)',
+                    borderRadius: 10,
+                    padding: '0.7rem 0.85rem',
+                    background: 'color-mix(in srgb, var(--bg-subtle) 55%, var(--panel))',
+                    display: 'grid',
+                    gap: '0.5rem',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '0.5rem',
+                    }}
+                  >
+                    <strong style={{ fontSize: '0.92rem' }}>{svc.name}</strong>
+                    <span
+                      className={`status ${isActive ? 'online' : isFailed ? 'offline' : 'unknown'}`}
+                    >
+                      <i />
+                      {svc.activeState}
+                    </span>
+                  </div>
+                  <div className="actions" style={{ gap: '0.35rem', flexWrap: 'wrap' }}>
+                    {canManage && !isActive && (
+                      <button
+                        type="button"
+                        className="btn-sm"
+                        disabled={serviceMutation.isPending}
+                        onClick={() => triggerAction(svc, 'start')}
+                      >
+                        Start
+                      </button>
+                    )}
+                    {canManage && isActive && (
+                      <button
+                        type="button"
+                        className="danger btn-sm"
+                        disabled={serviceMutation.isPending}
+                        onClick={() => triggerAction(svc, 'stop')}
+                      >
+                        Stop
+                      </button>
+                    )}
+                    {canManage && (
+                      <button
+                        type="button"
+                        className="secondary btn-sm"
+                        disabled={serviceMutation.isPending}
+                        onClick={() => triggerAction(svc, 'restart')}
+                      >
+                        Restart
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="secondary btn-sm"
+                      onClick={() => setLogsTarget(svc)}
+                    >
+                      Logs
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
       {servicesQuery.isError && (
         <div className="error-state">
           {(servicesQuery.error as Error).message || 'Failed to load systemd services.'}

@@ -1061,12 +1061,18 @@ export default function ServersPage() {
                           borderTop: '1px solid var(--border)',
                         }}
                       >
-                        <div className="actions" style={{ flexWrap: 'nowrap' }}>
+                        <div className="actions" style={{ flexWrap: 'wrap' }}>
                           <Link
                             href={`/servers/${server.id}/overview`}
                             className="btn-link sub-btn-tint btn-sm"
                           >
                             Open
+                          </Link>
+                          <Link
+                            href={`/servers/${server.id}/services`}
+                            className="btn-link secondary btn-sm"
+                          >
+                            Services
                           </Link>
                           {canTerminal && (
                             <Link
