@@ -320,6 +320,15 @@ export function registerAuthRoutes(app: FastifyInstance, pool: Pool, redis: Redi
         [user.tenantId, user.id],
       )
       .catch(() => ({ rows: [] as Array<Record<string, unknown>> }));
+    const rolesResult = await pool
+      .query(
+        `SELECT r.name
+         FROM user_roles ur JOIN roles r ON r.id=ur.role_id
+         WHERE ur.tenant_id=$1 AND ur.user_id=$2
+         ORDER BY r.name`,
+        [user.tenantId, user.id],
+      )
+      .catch(() => ({ rows: [] as Array<{ name: string }> }));
     const info = userInfo.rows[0] as Record<string, unknown> | undefined;
     return reply.send({
       id: user.id,
@@ -331,6 +340,7 @@ export function registerAuthRoutes(app: FastifyInstance, pool: Pool, redis: Redi
       tenantStatus: info?.tenant_status ?? 'active',
       isPlatformAdmin: Boolean(info?.is_platform_admin),
       totpEnabled: Boolean(info?.totp_enabled),
+      roles: rolesResult.rows.map((row) => row.name),
       permissions: result.rows.map((row) => row.name),
     });
   });

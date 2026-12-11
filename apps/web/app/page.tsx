@@ -1,8 +1,10 @@
 'use client';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { API_BASE_URL, apiFetch } from '../src/api';
+import { isInteractiveClickTarget } from '../src/dom';
 import { useAuth } from '../src/usePermission';
 
 type DashboardServer = {
@@ -23,6 +25,7 @@ type FindingsSummaryResponse = {
 };
 
 export default function Home() {
+  const router = useRouter();
   const { loading, authenticated, user, hasPermission } = useAuth();
   const [apiStatus, setApiStatus] = useState<'checking' | 'ok' | 'down'>('checking');
 
@@ -204,7 +207,15 @@ export default function Home() {
           ) : (
             <div className="sub-server-grid">
               {servers.slice(0, 6).map((srv) => (
-                <div key={srv.id} className="sub-monitor-card">
+                <div
+                  key={srv.id}
+                  className="sub-monitor-card"
+                  onClick={(e) => {
+                    if (!isInteractiveClickTarget(e.target)) {
+                      router.push(`/servers/${srv.id}/overview`);
+                    }
+                  }}
+                >
                   <div
                     style={{
                       display: 'flex',
@@ -249,7 +260,7 @@ export default function Home() {
                       href={`/servers/${srv.id}/overview`}
                       className="btn-link sub-btn-tint btn-sm"
                     >
-                      Metrics
+                      Overview
                     </Link>
                     {canTerminal && (
                       <Link

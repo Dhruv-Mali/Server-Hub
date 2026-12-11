@@ -9,6 +9,8 @@ export class CommandValidationError extends Error {
 }
 
 export type ServiceAction = 'start' | 'stop' | 'restart' | 'enable' | 'disable';
+export type CustomServiceAction = 'start' | 'stop' | 'restart';
+export type CustomServiceType = 'tomcat' | 'solr' | 'script' | 'initd' | 'custom';
 export type ProcessSignal = 'SIGTERM' | 'SIGKILL' | 'SIGINT' | 'SIGHUP';
 export type JournalPriority =
   'emerg' | 'alert' | 'crit' | 'err' | 'warning' | 'notice' | 'info' | 'debug';
@@ -290,9 +292,20 @@ export function buildServiceListCommand(): string {
   ].join('; ');
 }
 
+export function wrapWithOptionalSudo(
+  rawCommand: string,
+  useSudo: boolean,
+  useStdinSudo = false,
+): string {
+  if (!useSudo) return rawCommand;
+  const sudoFlags = useStdinSudo ? "-S -p ''" : '-n';
+  return `if [ "$(id -u)" -eq 0 ]; then ${rawCommand}; else sudo ${sudoFlags} ${rawCommand}; fi`;
+}
+
 export function buildServiceActionCommand(
   rawAction: ServiceAction,
   rawServiceName: string,
+  useStdinSudo = false,
 ): { command: string; service: ValidatedServiceName; action: ServiceAction } {
   const action = validateServiceAction(rawAction);
   const service = validateServiceName(rawServiceName);
@@ -300,7 +313,7 @@ export function buildServiceActionCommand(
   return {
     action,
     service,
-    command: `if [ "$(id -u)" -eq 0 ]; then ${raw}; else sudo -n ${raw}; fi`,
+    command: wrapWithOptionalSudo(raw, true, useStdinSudo),
   };
 }
 
@@ -640,4 +653,325 @@ export function parseProcessListOutput(stdout: string): RemoteProcessItem[] {
     });
   }
   return items;
+}
+
+const ALLOWED_CUSTOM_SERVICE_TYPES = new Set<CustomServiceType>([
+  'tomcat',
+  'solr',
+  'script',
+  'initd',
+  'custom',
+]);
+const ALLOWED_CUSTOM_SERVICE_ACTIONS = new Set<CustomServiceAction>(['start', 'stop', 'restart']);
+const IGNORED_INITD_SCRIPTS = new Set([
+  'README',
+  'functions',
+  'halt',
+  'killall',
+  'rc',
+  'rc.local',
+  'rcS',
+  'reboot',
+  'sendsigs',
+  'single',
+  'skeleton',
+  'umountfs',
+  'umountnfs.sh',
+  'umountroot',
+  'urandom',
+]);
+
+export function validateCustomInstallPath(rawPath: unknown): string {
+  if (typeof rawPath !== 'string') {
+    throw new CommandValidationError('Install path must be a string');
+  }
+  const trimmed = rawPath.trim();
+  // eslint-disable-next-line no-control-regex
+  if (!trimmed || trimmed.length > 512 || /[\x00-\x1f\x7f]/.test(trimmed)) {
+    throw new CommandValidationError('Install path contains invalid characters or length');
+  }
+  if (!trimmed.startsWith('/')) {
+    throw new CommandValidationError('Install path must be an absolute Linux path starting with /');
+  }
+  if (trimmed.split('/').some((seg) => seg === '..')) {
+    throw new CommandValidationError('Install path cannot contain .. traversal segments');
+  }
+  const normalized = trimmed.replace(/\/+$/, '');
+  return normalized || '/';
+}
+
+export function validateCustomCommandText(rawValue: unknown, fieldLabel: string): string {
+  if (typeof rawValue !== 'string') {
+    throw new CommandValidationError(`${fieldLabel} must be a string`);
+  }
+  const trimmed = rawValue.trim();
+  // eslint-disable-next-line no-control-regex
+  if (!trimmed || trimmed.length > 512 || /[\x00-\x1f\x7f]/.test(trimmed)) {
+    throw new CommandValidationError(
+      `${fieldLabel} must be a single line between 1 and 512 characters`,
+    );
+  }
+  return trimmed;
+}
+
+export function validateCustomServiceAction(rawAction: unknown): CustomServiceAction {
+  if (
+    typeof rawAction !== 'string' ||
+    !ALLOWED_CUSTOM_SERVICE_ACTIONS.has(rawAction as CustomServiceAction)
+  ) {
+    throw new CommandValidationError(
+      'Unsupported custom service action; expected start, stop, or restart',
+    );
+  }
+  return rawAction as CustomServiceAction;
+}
+
+export interface ValidatedCustomServiceDefinition {
+  name: string;
+  serviceType: CustomServiceType;
+  installPath: string;
+  startCommand: string;
+  stopCommand: string;
+  statusPattern: string;
+  useSudo: boolean;
+}
+
+export function buildCustomServiceDefinition(input: {
+  name: unknown;
+  serviceType?: unknown;
+  installPath?: unknown;
+  startCommand?: unknown;
+  stopCommand?: unknown;
+  statusPattern?: unknown;
+  useSudo?: unknown;
+}): ValidatedCustomServiceDefinition {
+  const name = validateCustomCommandText(input.name, 'Service name').slice(0, 100);
+  const rawType = typeof input.serviceType === 'string' ? input.serviceType.trim() : 'custom';
+  if (!ALLOWED_CUSTOM_SERVICE_TYPES.has(rawType as CustomServiceType)) {
+    throw new CommandValidationError(
+      `Unsupported custom service type; expected one of: ${[...ALLOWED_CUSTOM_SERVICE_TYPES].join(', ')}`,
+    );
+  }
+  const serviceType = rawType as CustomServiceType;
+  const useSudo = Boolean(input.useSudo);
+
+  let installPath = '';
+  let startCommand = '';
+  let stopCommand = '';
+  let defaultPattern = name;
+
+  if (serviceType === 'tomcat') {
+    installPath = validateCustomInstallPath(input.installPath);
+    startCommand = shellSingleQuote(`${installPath}/bin/startup.sh`);
+    stopCommand = shellSingleQuote(`${installPath}/bin/shutdown.sh`);
+    defaultPattern = installPath;
+  } else if (serviceType === 'solr') {
+    installPath = validateCustomInstallPath(input.installPath);
+    startCommand = `${shellSingleQuote(`${installPath}/bin/solr`)} start`;
+    stopCommand = `${shellSingleQuote(`${installPath}/bin/solr`)} stop`;
+    defaultPattern = installPath;
+  } else if (serviceType === 'initd') {
+    installPath = validateCustomInstallPath(input.installPath);
+    startCommand = `${shellSingleQuote(installPath)} start`;
+    stopCommand = `${shellSingleQuote(installPath)} stop`;
+    defaultPattern = installPath.split('/').filter(Boolean).pop() ?? installPath;
+  } else {
+    if (typeof input.installPath === 'string' && input.installPath.trim() !== '') {
+      installPath = validateCustomInstallPath(input.installPath);
+    }
+    startCommand = validateCustomCommandText(input.startCommand, 'Start command');
+    stopCommand = validateCustomCommandText(input.stopCommand, 'Stop command');
+    defaultPattern = installPath || name;
+  }
+
+  if (typeof input.startCommand === 'string' && input.startCommand.trim() !== '') {
+    startCommand = validateCustomCommandText(input.startCommand, 'Start command');
+  }
+  if (typeof input.stopCommand === 'string' && input.stopCommand.trim() !== '') {
+    stopCommand = validateCustomCommandText(input.stopCommand, 'Stop command');
+  }
+
+  const statusPattern =
+    typeof input.statusPattern === 'string' && input.statusPattern.trim() !== ''
+      ? validateCustomCommandText(input.statusPattern, 'Process match pattern').slice(0, 200)
+      : defaultPattern.slice(0, 200);
+
+  return {
+    name,
+    serviceType,
+    installPath,
+    startCommand,
+    stopCommand,
+    statusPattern,
+    useSudo,
+  };
+}
+
+export function buildCustomServiceActionCommand(
+  def: { startCommand: string; stopCommand: string; useSudo: boolean },
+  rawAction: unknown,
+  useStdinSudo = false,
+): { action: CustomServiceAction; command: string } {
+  const action = validateCustomServiceAction(rawAction);
+  if (action === 'start') {
+    return { action, command: wrapWithOptionalSudo(def.startCommand, def.useSudo, useStdinSudo) };
+  }
+  if (action === 'stop') {
+    return { action, command: wrapWithOptionalSudo(def.stopCommand, def.useSudo, useStdinSudo) };
+  }
+  const stopCmd = wrapWithOptionalSudo(def.stopCommand, def.useSudo, useStdinSudo);
+  const startCmd = wrapWithOptionalSudo(def.startCommand, def.useSudo, useStdinSudo);
+  return {
+    action,
+    command: `(${stopCmd}) || true; sleep 2; ${startCmd}`,
+  };
+}
+
+export function buildCustomServiceProbeCommand(): string {
+  return 'LANG=C ps -eo pid=,args= 2>/dev/null || true';
+}
+
+export function parseCustomServiceProbeOutput(
+  stdout: string,
+  services: ReadonlyArray<{ id: string; statusPattern: string }>,
+): Map<string, { running: boolean; pids: number[] }> {
+  const procRows: Array<{ pid: number; args: string }> = [];
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const match = /^\s*(\d+)\s+(.+)$/.exec(rawLine);
+    if (!match) continue;
+    const pid = Number(match[1]);
+    if (!Number.isSafeInteger(pid) || pid <= 0) continue;
+    procRows.push({ pid, args: (match[2] ?? '').toLowerCase() });
+  }
+
+  const result = new Map<string, { running: boolean; pids: number[] }>();
+  for (const svc of services) {
+    const needle = svc.statusPattern.trim().toLowerCase();
+    if (!needle) {
+      result.set(svc.id, { running: false, pids: [] });
+      continue;
+    }
+    const pids = procRows.filter((p) => p.args.includes(needle)).map((p) => p.pid);
+    result.set(svc.id, { running: pids.length > 0, pids });
+  }
+  return result;
+}
+
+export function buildCustomServiceDiscoveryCommand(): string {
+  return [
+    "printf -- '---TOMCAT---\\n'",
+    'find /opt /usr/local /srv /var "$HOME" -maxdepth 4 -path "*/bin/catalina.sh" 2>/dev/null || true',
+    "printf -- '---SOLR---\\n'",
+    'find /opt /usr/local /srv /var "$HOME" -maxdepth 4 -path "*/bin/solr" 2>/dev/null || true',
+    "printf -- '---INITD---\\n'",
+    'ls -1 /etc/init.d 2>/dev/null || true',
+    "printf -- '---PROCS---\\n'",
+    'LANG=C ps -eo pid=,args= 2>/dev/null || true',
+  ].join('; ');
+}
+
+export interface DiscoveredCustomService {
+  name: string;
+  serviceType: CustomServiceType;
+  installPath: string;
+  startCommand: string;
+  stopCommand: string;
+  statusPattern: string;
+  useSudo: boolean;
+  running: boolean;
+}
+
+export function parseCustomServiceDiscoveryOutput(stdout: string): DiscoveredCustomService[] {
+  const getSection = (marker: string, nextMarker?: string) => {
+    const start = stdout.indexOf(marker);
+    if (start === -1) return '';
+    const after = stdout.slice(start + marker.length);
+    if (!nextMarker) return after;
+    const end = after.indexOf(nextMarker);
+    return end === -1 ? after : after.slice(0, end);
+  };
+
+  const tomcatLines = getSection('---TOMCAT---', '---SOLR---');
+  const solrLines = getSection('---SOLR---', '---INITD---');
+  const initdLines = getSection('---INITD---', '---PROCS---');
+  const procsText = getSection('---PROCS---');
+  const procsLower = procsText.toLowerCase();
+
+  const suggestions = new Map<string, DiscoveredCustomService>();
+  const addSuggestion = (item: DiscoveredCustomService) => {
+    const key = `${item.serviceType}:${item.installPath || item.startCommand}`;
+    if (!suggestions.has(key)) {
+      suggestions.set(key, item);
+    }
+  };
+
+  for (const rawLine of tomcatLines.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed.endsWith('/bin/catalina.sh')) continue;
+    const baseDir = trimmed.slice(0, -'/bin/catalina.sh'.length);
+    if (!baseDir.startsWith('/')) continue;
+    const folderName = baseDir.split('/').filter(Boolean).pop() ?? 'tomcat';
+    const def = buildCustomServiceDefinition({
+      name: folderName,
+      serviceType: 'tomcat',
+      installPath: baseDir,
+      useSudo: !baseDir.startsWith('/home/'),
+    });
+    addSuggestion({ ...def, running: procsLower.includes(baseDir.toLowerCase()) });
+  }
+
+  for (const procLine of procsText.split(/\r?\n/)) {
+    const catMatch = /-Dcatalina\.(?:base|home)=(\S+)/.exec(procLine);
+    if (catMatch?.[1]?.startsWith('/')) {
+      const baseDir = catMatch[1].replace(/\/+$/, '');
+      const folderName = baseDir.split('/').filter(Boolean).pop() ?? 'tomcat';
+      const def = buildCustomServiceDefinition({
+        name: folderName,
+        serviceType: 'tomcat',
+        installPath: baseDir,
+        useSudo: !baseDir.startsWith('/home/'),
+      });
+      addSuggestion({ ...def, running: true });
+    }
+  }
+
+  for (const rawLine of solrLines.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed.endsWith('/bin/solr')) continue;
+    const baseDir = trimmed.slice(0, -'/bin/solr'.length);
+    if (!baseDir.startsWith('/')) continue;
+    const folderName = baseDir.split('/').filter(Boolean).pop() ?? 'solr';
+    const def = buildCustomServiceDefinition({
+      name: folderName,
+      serviceType: 'solr',
+      installPath: baseDir,
+      useSudo: !baseDir.startsWith('/home/'),
+    });
+    addSuggestion({ ...def, running: procsLower.includes(baseDir.toLowerCase()) });
+  }
+
+  for (const rawLine of initdLines.split(/\r?\n/)) {
+    const scriptName = rawLine.trim();
+    if (
+      !scriptName ||
+      IGNORED_INITD_SCRIPTS.has(scriptName) ||
+      scriptName.includes('/') ||
+      scriptName.startsWith('.')
+    ) {
+      continue;
+    }
+    if (!/(tomcat|apache|httpd|nginx|solr|dspace|redis|mysql|mariadb|postgres)/i.test(scriptName)) {
+      continue;
+    }
+    const path = `/etc/init.d/${scriptName}`;
+    const def = buildCustomServiceDefinition({
+      name: `${scriptName} (init.d)`,
+      serviceType: 'initd',
+      installPath: path,
+      useSudo: true,
+    });
+    addSuggestion({ ...def, running: procsLower.includes(scriptName.toLowerCase()) });
+  }
+
+  return [...suggestions.values()];
 }

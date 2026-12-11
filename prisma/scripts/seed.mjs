@@ -65,7 +65,6 @@ try {
     'Super Administrator': permissionNames,
     Administrator: [
       'users.read',
-      'users.write',
       'roles.read',
       'roles.write',
       'servers.read',

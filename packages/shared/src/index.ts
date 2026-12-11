@@ -53,7 +53,6 @@ export const DEFAULT_ROLE_MATRIX: Record<string, readonly Permission[]> = {
   'Super Administrator': PERMISSIONS,
   Administrator: [
     'users.read',
-    'users.write',
     'roles.read',
     'roles.write',
     'servers.read',

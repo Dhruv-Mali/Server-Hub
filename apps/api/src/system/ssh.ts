@@ -17,6 +17,7 @@ export type SshCommandRunner = (
   command: string,
   timeoutMs?: number,
   onChunk?: SshStreamChunkCallback,
+  stdinText?: string,
 ) => Promise<SshExecResult>;
 
 export const defaultSshCommandRunner: SshCommandRunner = async (
@@ -25,6 +26,7 @@ export const defaultSshCommandRunner: SshCommandRunner = async (
   command,
   timeoutMs = 15_000,
   onChunk,
+  stdinText,
 ) => {
   return new Promise<SshExecResult>((resolve, reject) => {
     const client = new Client();
@@ -57,6 +59,10 @@ export const defaultSshCommandRunner: SshCommandRunner = async (
 
         let stdout = '';
         let stderr = '';
+        if (stdinText !== undefined) {
+          stream.write(stdinText);
+          stream.end();
+        }
         stream.on('data', (chunk: Buffer | string) => {
           const text = chunk.toString();
           stdout += text;
@@ -130,9 +136,11 @@ export function createSshCommandRunner(
     command: string,
     timeoutMs?: number,
     onChunk?: SshStreamChunkCallback,
+    stdinInput?: string | ((auth: CredentialPlaintext) => string | undefined),
   ): Promise<SshExecResult> => {
-    return credentials.useCredential(server.id, (auth) =>
-      runner(server, auth, command, timeoutMs, onChunk),
-    );
+    return credentials.useCredential(server.id, (auth) => {
+      const resolvedStdin = typeof stdinInput === 'function' ? stdinInput(auth) : stdinInput;
+      return runner(server, auth, command, timeoutMs, onChunk, resolvedStdin);
+    });
   };
 }

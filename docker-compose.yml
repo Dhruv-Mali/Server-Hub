@@ -44,14 +44,56 @@ services:
 
   vault:
     image: hashicorp/vault:1.18
-    command: ['server', '-dev']
-    environment:
-      VAULT_DEV_ROOT_TOKEN_ID: ${VAULT_DEV_ROOT_TOKEN_ID:-serverhub-dev-root}
-      VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+    command: ['server', '-config=/vault/config/vault.hcl']
     ports:
       - '8200:8200'
+    volumes:
+      - ./infra/vault/vault.hcl:/vault/config/vault.hcl:ro
+      - vault-data:/vault/file
     cap_add:
       - IPC_LOCK
+
+  vault-init:
+    image: hashicorp/vault:1.18
+    environment:
+      VAULT_ADDR: http://vault:8200
+      VAULT_DEV_ROOT_TOKEN_ID: ${VAULT_DEV_ROOT_TOKEN_ID:-serverhub-dev-root}
+      VAULT_TRANSIT_KEY: ${VAULT_TRANSIT_KEY:-serverhub-credentials}
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        i=0
+        while [ $$i -lt 30 ]; do
+          set +e
+          vault status >/dev/null 2>&1
+          code=$$?
+          set -e
+          if [ $$code -eq 0 ] || [ $$code -eq 2 ]; then
+            break
+          fi
+          i=$$((i + 1))
+          sleep 1
+        done
+        status_out="$$(vault status 2>/dev/null || true)"
+        if printf '%s\n' "$$status_out" | grep -q 'Initialized[[:space:]]*false'; then
+          init_out="$$(vault operator init -key-shares=1 -key-threshold=1)"
+          printf '%s\n' "$$init_out" | awk -F': ' '/Unseal Key 1:/ {print $$2}' > /vault/file/.dev-unseal-key
+          printf '%s\n' "$$init_out" | awk -F': ' '/Initial Root Token:/ {print $$2}' > /vault/file/.dev-root-token
+          chmod 600 /vault/file/.dev-unseal-key /vault/file/.dev-root-token
+        fi
+        if printf '%s\n' "$$(vault status 2>/dev/null || true)" | grep -q 'Sealed[[:space:]]*true'; then
+          vault operator unseal "$$(cat /vault/file/.dev-unseal-key)" >/dev/null
+        fi
+        export VAULT_TOKEN="$$(cat /vault/file/.dev-root-token)"
+        vault token lookup "$$VAULT_DEV_ROOT_TOKEN_ID" >/dev/null 2>&1 || vault token create -id="$$VAULT_DEV_ROOT_TOKEN_ID" -policy=root >/dev/null
+        vault secrets list 2>/dev/null | grep -q '^transit/' || vault secrets enable transit >/dev/null
+        vault read "transit/keys/$$VAULT_TRANSIT_KEY" >/dev/null 2>&1 || vault write -f "transit/keys/$$VAULT_TRANSIT_KEY" >/dev/null
+    volumes:
+      - vault-data:/vault/file
+    depends_on:
+      vault:
+        condition: service_started
 
   ssh-key-init:
     image: alpine:3.20
@@ -126,6 +168,8 @@ services:
         condition: service_healthy
       vault:
         condition: service_started
+      vault-init:
+        condition: service_completed_successfully
       ssh-key-init:
         condition: service_completed_successfully
     healthcheck:
@@ -163,6 +207,8 @@ services:
         condition: service_healthy
       vault:
         condition: service_started
+      vault-init:
+        condition: service_completed_successfully
 
   web:
     build:
@@ -179,4 +225,5 @@ services:
 volumes:
   postgres-data:
   redis-data:
+  vault-data:
   ssh-test-keys:

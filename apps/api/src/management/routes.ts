@@ -1,9 +1,31 @@
 import crypto from 'node:crypto';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { hashPassword } from '../auth/auth.js';
 import { permissionsGuard } from '../rbac/guard.js';
+
+function superAdminGuard(pool: Pool) {
+  return async (request: FastifyRequest, reply: FastifyReply) => {
+    const user = request.serverAuth;
+    if (!user) return reply.status(401).send({ error: 'Unauthorized' });
+    const res = await pool.query(
+      `SELECT EXISTS(
+         SELECT 1
+         FROM user_roles ur
+         JOIN roles r ON r.id = ur.role_id
+         WHERE ur.tenant_id = $1 AND ur.user_id = $2 AND r.name = 'Super Administrator'
+       ) AS allowed`,
+      [user.tenantId, user.id],
+    );
+    if (!res.rows[0]?.allowed) {
+      return reply.status(403).send({
+        error: 'Only Super Administrators can create or manage users',
+        code: 'super_admin_required',
+      });
+    }
+  };
+}
 
 export function registerManagementRoutes(app: FastifyInstance, pool: Pool) {
   app.get(
@@ -40,7 +62,7 @@ export function registerManagementRoutes(app: FastifyInstance, pool: Pool) {
 
   app.post(
     '/users',
-    { preHandler: permissionsGuard(pool, 'users.write') },
+    { preHandler: [permissionsGuard(pool, 'users.write'), superAdminGuard(pool)] },
     async (request, reply) => {
       const user = request.serverAuth;
       const body = z
@@ -75,7 +97,7 @@ export function registerManagementRoutes(app: FastifyInstance, pool: Pool) {
 
   app.patch(
     '/users/:id',
-    { preHandler: permissionsGuard(pool, 'users.write') },
+    { preHandler: [permissionsGuard(pool, 'users.write'), superAdminGuard(pool)] },
     async (request, reply) => {
       const user = request.serverAuth;
       const params = z.object({ id: z.string().uuid() }).parse(request.params);
@@ -133,7 +155,7 @@ export function registerManagementRoutes(app: FastifyInstance, pool: Pool) {
 
   app.delete(
     '/users/:id',
-    { preHandler: permissionsGuard(pool, 'users.write') },
+    { preHandler: [permissionsGuard(pool, 'users.write'), superAdminGuard(pool)] },
     async (request, reply) => {
       const user = request.serverAuth;
       const params = z.object({ id: z.string().uuid() }).parse(request.params);
@@ -173,6 +195,12 @@ export function registerManagementRoutes(app: FastifyInstance, pool: Pool) {
       const body = z
         .object({ name: z.string().min(1), permissionNames: z.array(z.string()).default([]) })
         .parse(request.body);
+      if (body.permissionNames.includes('users.write')) {
+        return reply.status(403).send({
+          error: 'Only the Super Administrator role may hold users.write permission',
+          code: 'super_admin_required',
+        });
+      }
       await pool.query('BEGIN');
       try {
         const role = await pool.query(
@@ -204,6 +232,18 @@ export function registerManagementRoutes(app: FastifyInstance, pool: Pool) {
           permissionNames: z.array(z.string()).optional(),
         })
         .parse(request.body);
+      if (body.permissionNames?.includes('users.write')) {
+        const targetRole = await pool.query(
+          'SELECT name FROM roles WHERE tenant_id=$1 AND id=$2 LIMIT 1',
+          [user?.tenantId, params.id],
+        );
+        if (targetRole.rows[0]?.name !== 'Super Administrator') {
+          return reply.status(403).send({
+            error: 'Only the Super Administrator role may hold users.write permission',
+            code: 'super_admin_required',
+          });
+        }
+      }
       await pool.query('BEGIN');
       try {
         if (body.name)

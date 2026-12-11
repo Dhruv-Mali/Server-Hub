@@ -354,7 +354,7 @@ export function registerServerRoutes(
         [user?.tenantId, params.id],
       );
       const failures = await pool.query(
-        `SELECT consecutive_failures,last_failure_at,last_success_at
+        `SELECT consecutive_failures,last_failure_at,last_success_at,last_failure_reason
        FROM server_poll_failures WHERE tenant_id=$1 AND server_id=$2`,
         [user?.tenantId, params.id],
       );
@@ -401,6 +401,7 @@ export function registerServerRoutes(
         consecutive_failures: 0,
         last_failure_at: null,
         last_success_at: null,
+        last_failure_reason: null,
       };
       const lastSeenTimestamps = [
         normalizedMetrics?.collected_at,

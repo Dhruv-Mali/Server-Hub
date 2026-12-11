@@ -149,7 +149,7 @@ async function pollSingleServer(pool: Pool, redis: Redis, serverId: string) {
         `INSERT INTO server_metrics_history
          (tenant_id,server_id,cpu_usage_percent,memory_used_percent,disk_used_percent,load_1,
           network_rx_bytes_per_sec,network_tx_bytes_per_sec,disk_read_bytes_per_sec,disk_write_bytes_per_sec,collected_at)
-         VALUES ($1,$2,$3,$4,$5,$6,0,0,0,0,$7)`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
         [
           server.tenant_id,
           server.id,
@@ -157,15 +157,20 @@ async function pollSingleServer(pool: Pool, redis: Redis, serverId: string) {
           memUsedPercent,
           diskUsedPercent,
           metrics.load1,
+          metrics.networkRxBytesPerSec,
+          metrics.networkTxBytesPerSec,
+          metrics.diskReadBytesPerSec,
+          metrics.diskWriteBytesPerSec,
           collectedAt,
         ],
       );
       await client.query(
-        `INSERT INTO server_poll_failures(tenant_id,server_id,consecutive_failures,last_success_at)
-         VALUES($1,$2,0,now())
+        `INSERT INTO server_poll_failures(tenant_id,server_id,consecutive_failures,last_success_at,last_failure_reason)
+         VALUES($1,$2,0,now(),NULL)
          ON CONFLICT(tenant_id,server_id) DO UPDATE SET
           consecutive_failures=0,
           last_success_at=now(),
+          last_failure_reason=NULL,
           last_failure_at=server_poll_failures.last_failure_at`,
         [server.tenant_id, server.id],
       );
@@ -246,8 +251,29 @@ async function pollSingleServer(pool: Pool, redis: Redis, serverId: string) {
                   usedPercent: diskUsedPercent,
                 },
               ],
-              diskIo: [],
-              network: [],
+              diskIo: [
+                {
+                  device: 'total',
+                  readsCompleted: 0,
+                  writesCompleted: 0,
+                  readBytes: 0,
+                  writeBytes: 0,
+                  readBytesPerSec: metrics.diskReadBytesPerSec,
+                  writeBytesPerSec: metrics.diskWriteBytesPerSec,
+                  readOpsPerSec: 0,
+                  writeOpsPerSec: 0,
+                },
+              ],
+              network: [
+                {
+                  interface: 'total',
+                  operState: 'up',
+                  rxBytes: 0,
+                  txBytes: 0,
+                  rxBytesPerSec: metrics.networkRxBytesPerSec,
+                  txBytesPerSec: metrics.networkTxBytesPerSec,
+                },
+              ],
               processes: [],
               listeningPorts: [],
               systemdServices: [],
@@ -281,9 +307,10 @@ async function pollSingleServer(pool: Pool, redis: Redis, serverId: string) {
 export async function recordFailure(
   pool: Pool,
   server: Record<string, unknown>,
-  _reason: string,
+  reason: string,
   offlineThreshold = env.SSH_OFFLINE_FAILURE_THRESHOLD,
 ) {
+  const safeReason = (reason || 'Poll failed').trim().slice(0, 500) || 'Poll failed';
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -292,13 +319,14 @@ export async function recordFailure(
       String(server.tenant_id),
     ]);
     const failureResult = await client.query(
-      `INSERT INTO server_poll_failures(tenant_id,server_id,consecutive_failures,last_failure_at)
-       VALUES($1,$2,1,now())
+      `INSERT INTO server_poll_failures(tenant_id,server_id,consecutive_failures,last_failure_at,last_failure_reason)
+       VALUES($1,$2,1,now(),$3)
        ON CONFLICT(tenant_id,server_id) DO UPDATE SET
         consecutive_failures=server_poll_failures.consecutive_failures+1,
-        last_failure_at=now()
+        last_failure_at=now(),
+        last_failure_reason=EXCLUDED.last_failure_reason
        RETURNING consecutive_failures`,
-      [server.tenant_id, server.id],
+      [server.tenant_id, server.id, safeReason],
     );
     const consecutiveFailures = Number(failureResult.rows[0]?.consecutive_failures ?? 0);
     if (consecutiveFailures >= offlineThreshold) {

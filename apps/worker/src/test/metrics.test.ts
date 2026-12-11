@@ -15,6 +15,10 @@ describe('worker metrics parsing', () => {
       'MEM_AVAILABLE_KB=1024000',
       'DISK_TOTAL_KB=20971520',
       'DISK_AVAILABLE_KB=10485760',
+      'NET_RX_BPS=12500.5',
+      'NET_TX_BPS=4200',
+      'DISK_READ_BPS=81920',
+      'DISK_WRITE_BPS=16384',
       'KERNEL=6.8.0-45-generic',
       'ARCH=x86_64',
       'HOSTNAME=ubuntu-target',
@@ -37,6 +41,10 @@ describe('worker metrics parsing', () => {
     assert.equal(parsed.diskTotalBytes, 20971520 * 1024);
     assert.equal(parsed.diskAvailableBytes, 10485760 * 1024);
     assert.equal(parsed.diskUsedBytes, 10485760 * 1024);
+    assert.equal(parsed.networkRxBytesPerSec, 12500.5);
+    assert.equal(parsed.networkTxBytesPerSec, 4200);
+    assert.equal(parsed.diskReadBytesPerSec, 81920);
+    assert.equal(parsed.diskWriteBytesPerSec, 16384);
     assert.deepEqual(parsed.osInfo, {
       os: 'Ubuntu',
       version: '24.04',
@@ -69,10 +77,12 @@ describe('recordFailure offline threshold', () => {
   it('marks server offline once consecutive failures reach the threshold', async () => {
     let consecutive = 0;
     const executedSql: string[] = [];
+    const executedParams: unknown[] = [];
     const fakeClient = {
-      async query(sql: string) {
+      async query(sql: string, params: unknown[] = []) {
         executedSql.push(sql);
         if (sql.includes('INSERT INTO server_poll_failures')) {
+          executedParams.push(params);
           consecutive += 1;
           return { rows: [{ consecutive_failures: consecutive }] };
         }
@@ -87,7 +97,8 @@ describe('recordFailure offline threshold', () => {
     } as unknown as Pool;
 
     const server = { id: 'srv-1', tenant_id: 'ten-1' };
-    assert.equal(await recordFailure(fakePool, server, 'timeout', 3), 1);
+    assert.equal(await recordFailure(fakePool, server, 'No credential assigned', 3), 1);
+    assert.deepEqual(executedParams[0], ['ten-1', 'srv-1', 'No credential assigned']);
     assert.equal(
       executedSql.some((s) => s.includes("status='offline'")),
       false,

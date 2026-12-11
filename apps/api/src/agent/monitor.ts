@@ -60,11 +60,12 @@ export async function checkMissedAgentHeartbeats(
       if (res.rows[0]) {
         updated = true;
         await client.query(
-          `INSERT INTO server_poll_failures (tenant_id, server_id, consecutive_failures, last_failure_at)
-           VALUES ($1, $2, $3, now())
+          `INSERT INTO server_poll_failures (tenant_id, server_id, consecutive_failures, last_failure_at, last_failure_reason)
+           VALUES ($1, $2, $3, now(), 'Agent missed heartbeat intervals')
            ON CONFLICT (tenant_id, server_id) DO UPDATE SET
             consecutive_failures = GREATEST(server_poll_failures.consecutive_failures, $3),
-            last_failure_at = now()`,
+            last_failure_at = now(),
+            last_failure_reason = 'Agent missed heartbeat intervals'`,
           [tenantId, serverId, options.missedIntervals],
         );
       }

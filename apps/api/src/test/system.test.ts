@@ -8,6 +8,7 @@ import { registerSystemRoutes } from '../system/routes.js';
 import type { SshCommandRunner } from '../system/ssh.js';
 import {
   CommandValidationError,
+  buildCustomServiceDefinition,
   buildProcessKillCommand,
   buildServiceActionCommand,
   buildServiceLogsCommand,
@@ -88,7 +89,23 @@ describe('Service and process management, command templates, critical protection
 
   async function createHarness() {
     const executedCommands: string[] = [];
+    const receivedStdin: string[] = [];
     const auditLogs: Array<Record<string, unknown>> = [];
+    const customServicesStore: Array<{
+      id: string;
+      tenant_id: string;
+      server_id: string;
+      name: string;
+      service_type: string;
+      install_path: string;
+      start_command: string;
+      stop_command: string;
+      status_pattern: string;
+      use_sudo: boolean;
+      created_at: string;
+      updated_at: string;
+    }> = [];
+    let tomcatRunning = true;
     let nginxActive = 'active';
     let nginxSub = 'running';
     let nginxEnabled = 'enabled';
@@ -137,6 +154,55 @@ describe('Service and process management, command templates, critical protection
           const sid = String(params[2]);
           return { rows: sid === serverId ? [{ '?column?': 1 }] : [] };
         }
+        if (sql.includes('INSERT INTO server_custom_services')) {
+          const row = {
+            id: '00000000-0000-4000-8000-000000000099',
+            tenant_id: String(params[0]),
+            server_id: String(params[1]),
+            name: String(params[2]),
+            service_type: String(params[3]),
+            install_path: String(params[4]),
+            start_command: String(params[5]),
+            stop_command: String(params[6]),
+            status_pattern: String(params[7]),
+            use_sudo: Boolean(params[8]),
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          };
+          customServicesStore.push(row);
+          return { rows: [row] };
+        }
+        if (sql.includes('FROM server_custom_services') && sql.includes('ORDER BY name ASC')) {
+          return {
+            rows: customServicesStore.filter(
+              (r) => r.tenant_id === String(params[0]) && r.server_id === String(params[1]),
+            ),
+          };
+        }
+        if (
+          sql.includes('FROM server_custom_services') &&
+          sql.includes('WHERE tenant_id = $1 AND server_id = $2 AND id = $3')
+        ) {
+          return {
+            rows: customServicesStore.filter(
+              (r) =>
+                r.tenant_id === String(params[0]) &&
+                r.server_id === String(params[1]) &&
+                r.id === String(params[2]),
+            ),
+          };
+        }
+        if (sql.includes('DELETE FROM server_custom_services')) {
+          const idx = customServicesStore.findIndex(
+            (r) =>
+              r.tenant_id === String(params[0]) &&
+              r.server_id === String(params[1]) &&
+              r.id === String(params[2]),
+          );
+          if (idx === -1) return { rows: [] };
+          const [removed] = customServicesStore.splice(idx, 1);
+          return { rows: [{ id: removed!.id, name: removed!.name }] };
+        }
         if (sql.includes('SELECT id, hostname, port, username, host_key_fingerprint')) {
           const sid = String(params[1]);
           if (sid !== serverId && sid !== deniedServerId) return { rows: [] };
@@ -161,8 +227,18 @@ describe('Service and process management, command templates, critical protection
         cb({ type: 'password', password: 'secret-password' }),
     } as unknown as CredentialsService;
 
-    const runner: SshCommandRunner = async (_server, _auth, command) => {
+    const runner: SshCommandRunner = async (
+      _server,
+      _auth,
+      command,
+      _timeoutMs,
+      _onChunk,
+      stdinText,
+    ) => {
       executedCommands.push(command);
+      if (stdinText !== undefined) {
+        receivedStdin.push(stdinText);
+      }
 
       if (command.includes('systemctl list-units')) {
         return {
@@ -259,6 +335,49 @@ describe('Service and process management, command templates, critical protection
         return { exitCode: 0, stdout: '', stderr: '' };
       }
 
+      if (command.startsWith('LANG=C ps -eo pid=,args=')) {
+        const lines = ['    1 /sbin/init'];
+        if (tomcatRunning) {
+          lines.push(
+            '  777 /usr/bin/java -Dcatalina.base=/opt/tomcat -Dcatalina.home=/opt/tomcat org.apache.catalina.startup.Bootstrap start',
+          );
+        }
+        return { exitCode: 0, stderr: '', stdout: lines.join('\n') };
+      }
+
+      if (command.includes('---TOMCAT---')) {
+        return {
+          exitCode: 0,
+          stderr: '',
+          stdout: [
+            '---TOMCAT---',
+            '/opt/tomcat/bin/catalina.sh',
+            '---SOLR---',
+            '/opt/solr/bin/solr',
+            '---INITD---',
+            'apache2',
+            '---PROCS---',
+            '  777 /usr/bin/java -Dcatalina.home=/opt/tomcat',
+          ].join('\n'),
+        };
+      }
+
+      if (
+        command.includes("'/opt/tomcat/bin/shutdown.sh'") &&
+        command.includes("'/opt/tomcat/bin/startup.sh'")
+      ) {
+        tomcatRunning = true;
+        return { exitCode: 0, stdout: 'Tomcat restarted', stderr: '' };
+      }
+      if (command.includes("'/opt/tomcat/bin/shutdown.sh'")) {
+        tomcatRunning = false;
+        return { exitCode: 0, stdout: 'Tomcat stopped', stderr: '' };
+      }
+      if (command.includes("'/opt/tomcat/bin/startup.sh'")) {
+        tomcatRunning = true;
+        return { exitCode: 0, stdout: 'Tomcat started', stderr: '' };
+      }
+
       if (command.startsWith('LANG=C ps -eo')) {
         return {
           exitCode: 0,
@@ -294,7 +413,7 @@ describe('Service and process management, command templates, critical protection
     });
     registerSystemRoutes(app, mockPool, fakeCredentials, { commandRunner: runner });
 
-    return { app, executedCommands, auditLogs };
+    return { app, executedCommands, receivedStdin, auditLogs };
   }
 
   it('supports service list, status, journalctl logs, lifecycle actions, critical-service extra confirmation, process sort/search/kill, injection protection, RBAC, and audit logging', async () => {
@@ -502,6 +621,134 @@ describe('Service and process management, command templates, critical protection
       expect(() => buildSystemLogsCommand({ source: 'journal', unit: 'sshd; id' })).toThrow(
         CommandValidationError,
       );
+
+      // 11. Verify optional sudo password via SSH stdin without leaking secret to command or audit logs
+      const sudoPassRes = await h.app.inject({
+        method: 'POST',
+        url: `/servers/${serverId}/services/nginx/start`,
+        headers: { Authorization: `Bearer ${opToken}` },
+        payload: { sudoPassword: 'custom-sudo-pw' },
+      });
+      expect(sudoPassRes.statusCode).toBe(200);
+      expect(h.receivedStdin).toContain('custom-sudo-pw\n');
+      expect(h.executedCommands.some((c) => c.includes("sudo -S -p ''"))).toBe(true);
+      expect(JSON.stringify(h.executedCommands)).not.toContain('custom-sudo-pw');
+      expect(JSON.stringify(h.auditLogs)).not.toContain('custom-sudo-pw');
+
+      const sshPassSudoRes = await h.app.inject({
+        method: 'POST',
+        url: `/servers/${serverId}/services/nginx/stop`,
+        headers: { Authorization: `Bearer ${opToken}` },
+        payload: { useSshPasswordForSudo: true },
+      });
+      expect(sshPassSudoRes.statusCode).toBe(200);
+      expect(h.receivedStdin).toContain('secret-password\n');
+
+      // 12. Verify custom path-based services validation, discovery, lifecycle actions, and RBAC
+      expect(() =>
+        buildCustomServiceDefinition({
+          name: 'Bad Path',
+          serviceType: 'tomcat',
+          installPath: 'relative/tomcat',
+        }),
+      ).toThrow(CommandValidationError);
+      expect(() =>
+        buildCustomServiceDefinition({
+          name: 'Traversal',
+          serviceType: 'tomcat',
+          installPath: '/opt/../etc/tomcat',
+        }),
+      ).toThrow(CommandValidationError);
+
+      const discoverRes = await h.app.inject({
+        method: 'POST',
+        url: `/servers/${serverId}/custom-services/discover`,
+        headers: { Authorization: `Bearer ${opToken}` },
+        payload: {},
+      });
+      expect(discoverRes.statusCode).toBe(200);
+      const discovered = discoverRes.json() as {
+        suggestions: Array<{
+          name: string;
+          serviceType: string;
+          installPath: string;
+          running: boolean;
+        }>;
+      };
+      expect(
+        discovered.suggestions.some(
+          (s) => s.serviceType === 'tomcat' && s.installPath === '/opt/tomcat',
+        ),
+      ).toBe(true);
+      expect(
+        discovered.suggestions.some(
+          (s) => s.serviceType === 'solr' && s.installPath === '/opt/solr',
+        ),
+      ).toBe(true);
+
+      const roCreateCustom = await h.app.inject({
+        method: 'POST',
+        url: `/servers/${serverId}/custom-services`,
+        headers: { Authorization: `Bearer ${roToken}` },
+        payload: { name: 'Custom Tomcat', serviceType: 'tomcat', installPath: '/opt/tomcat' },
+      });
+      expect(roCreateCustom.statusCode).toBe(403);
+
+      const createCustomRes = await h.app.inject({
+        method: 'POST',
+        url: `/servers/${serverId}/custom-services`,
+        headers: { Authorization: `Bearer ${opToken}` },
+        payload: {
+          name: 'Custom Tomcat',
+          serviceType: 'tomcat',
+          installPath: '/opt/tomcat',
+          useSudo: true,
+        },
+      });
+      expect(createCustomRes.statusCode).toBe(201);
+      const customId = String(createCustomRes.json().id);
+
+      const listCustomRes = await h.app.inject({
+        method: 'GET',
+        url: `/servers/${serverId}/custom-services`,
+        headers: { Authorization: `Bearer ${roToken}` },
+      });
+      expect(listCustomRes.statusCode).toBe(200);
+      expect(listCustomRes.json().services[0]).toMatchObject({
+        name: 'Custom Tomcat',
+        running: true,
+        pids: [777],
+      });
+
+      const stopCustomRes = await h.app.inject({
+        method: 'POST',
+        url: `/servers/${serverId}/custom-services/${customId}/stop`,
+        headers: { Authorization: `Bearer ${opToken}` },
+        payload: { sudoPassword: 'custom-sudo-pw' },
+      });
+      expect(stopCustomRes.statusCode).toBe(200);
+
+      const listAfterStop = await h.app.inject({
+        method: 'GET',
+        url: `/servers/${serverId}/custom-services`,
+        headers: { Authorization: `Bearer ${roToken}` },
+      });
+      expect(listAfterStop.json().services[0].running).toBe(false);
+
+      const startCustomRes = await h.app.inject({
+        method: 'POST',
+        url: `/servers/${serverId}/custom-services/${customId}/start`,
+        headers: { Authorization: `Bearer ${opToken}` },
+        payload: { useSshPasswordForSudo: true },
+      });
+      expect(startCustomRes.statusCode).toBe(200);
+
+      const delCustomRes = await h.app.inject({
+        method: 'DELETE',
+        url: `/servers/${serverId}/custom-services/${customId}`,
+        headers: { Authorization: `Bearer ${opToken}` },
+      });
+      expect(delCustomRes.statusCode).toBe(200);
     } finally {
       await h.app.close();
     }

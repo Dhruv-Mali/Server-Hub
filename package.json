@@ -3,6 +3,7 @@
   "private": true,
   "packageManager": "pnpm@9.15.4",
   "scripts": {
+    "start": "node scripts/start-dev.mjs",
     "dev": "turbo dev",
     "build": "turbo build",
     "lint": "turbo lint",

@@ -30,6 +30,9 @@ import { registerTerminalRoutes } from './terminal/ws.js';
 import { registerFileRoutes } from './files/routes.js';
 import { registerTransfersWebSocketGateway, TransferProgressBus } from './files/ws.js';
 import { registerSystemRoutes } from './system/routes.js';
+import { registerContainerRoutes } from './containers/routes.js';
+import { registerEndpointRoutes } from './endpoints/routes.js';
+import { registerWebsiteRoutes } from './websites/routes.js';
 import { registerPackageRoutes } from './packages/routes.js';
 import { JobStreamBus, registerJobsWebSocketGateway } from './packages/ws.js';
 import { registerNetworkAndFirewallRoutes } from './network/routes.js';
@@ -223,6 +226,9 @@ const transfersWsGateway =
 const jobBus = new JobStreamBus();
 if (enableControlPlane) {
   registerSystemRoutes(app, pool, credentials);
+  registerContainerRoutes(app, pool, credentials);
+  registerEndpointRoutes(app, pool, credentials);
+  registerWebsiteRoutes(app, pool, credentials);
   registerPackageRoutes(app, pool, credentials, { jobBus, redis });
   registerNetworkAndFirewallRoutes(app, pool, credentials);
   registerSecurityRoutes(app, pool, credentials, {

@@ -125,9 +125,13 @@ export function formatBytes(bytesValue: number): string {
   if (!Number.isFinite(bytesValue) || bytesValue < 0) return '—';
   if (bytesValue === 0) return '0 B';
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
-  const exponent = Math.min(Math.floor(Math.log(bytesValue) / Math.log(1024)), units.length - 1);
+  const exponent = Math.max(
+    0,
+    Math.min(Math.floor(Math.log(bytesValue) / Math.log(1024)), units.length - 1),
+  );
   const value = bytesValue / 1024 ** exponent;
-  return `${value.toFixed(exponent === 0 ? 0 : value >= 100 ? 0 : 1)} ${units[exponent]}`;
+  const decimals = exponent === 0 ? (value < 1 ? 1 : 0) : value >= 100 ? 0 : 1;
+  return `${value.toFixed(decimals)} ${units[exponent]}`;
 }
 
 export function formatBytesPerSec(bytesPerSec: number): string {

@@ -9,6 +9,9 @@ import { ServerServicesPanel } from '../../../../components/server-services-pane
 import { ServerSecurityPanel } from '../../../../components/server-security-panel';
 import { ServerCronPanel } from '../../../../components/server-cron-panel';
 import { ServerLogsPanel } from '../../../../components/server-logs-panel';
+import { ServerContainersPanel } from '../../../../components/server-containers-panel';
+import { ServerEndpointsPanel } from '../../../../components/server-endpoints-panel';
+import { ServerWebsitesPanel } from '../../../../components/server-websites-panel';
 import { apiFetch } from '../../../../src/api';
 import {
   calcPercentage,
@@ -83,6 +86,7 @@ type ServerOverviewResponse = {
     consecutive_failures: number;
     last_failure_at: string | null;
     last_success_at: string | null;
+    last_failure_reason?: string | null;
   };
   lastSeenAt: string | null;
 };
@@ -122,7 +126,17 @@ type MetricHistoryResponse = {
   points: HistoryPoint[];
 };
 
-type DetailTab = 'processes' | 'ports' | 'ssh' | 'services' | 'logs' | 'security' | 'cron';
+type DetailTab =
+  | 'processes'
+  | 'ports'
+  | 'ssh'
+  | 'services'
+  | 'websites'
+  | 'containers'
+  | 'endpoints'
+  | 'logs'
+  | 'security'
+  | 'cron';
 
 function formatAxisTime(iso: string, range: HistoryRange): string {
   const date = new Date(iso);
@@ -430,6 +444,7 @@ export default function ServerOverviewPage() {
       yAxis: {
         type: 'value',
         min: 0,
+        minInterval: 1,
         axisLabel: { formatter: (val: number) => formatBytesPerSec(val) },
       },
       series: [
@@ -469,6 +484,7 @@ export default function ServerOverviewPage() {
       yAxis: {
         type: 'value',
         min: 0,
+        minInterval: 1,
         axisLabel: { formatter: (val: number) => formatBytesPerSec(val) },
       },
       series: [
@@ -548,14 +564,25 @@ export default function ServerOverviewPage() {
   const swapPct = agentTelemetry
     ? calcPercentage(agentTelemetry.swap_used_bytes, agentTelemetry.swap_total_bytes)
     : 0;
-  const totalNetRxRate = agentTelemetry?.network.reduce((acc, n) => acc + n.rxBytesPerSec, 0) ?? 0;
-  const totalNetTxRate = agentTelemetry?.network.reduce((acc, n) => acc + n.txBytesPerSec, 0) ?? 0;
+  const latestHistoryPoint = chartPoints[chartPoints.length - 1];
+  const totalNetRxRate =
+    agentTelemetry?.network.reduce((acc, n) => acc + n.rxBytesPerSec, 0) ??
+    latestHistoryPoint?.networkRxBytesPerSec ??
+    0;
+  const totalNetTxRate =
+    agentTelemetry?.network.reduce((acc, n) => acc + n.txBytesPerSec, 0) ??
+    latestHistoryPoint?.networkTxBytesPerSec ??
+    0;
   const totalNetBandwidth =
     agentTelemetry?.network.reduce((acc, n) => acc + n.rxBytes + n.txBytes, 0) ?? 0;
   const totalDiskReadRate =
-    agentTelemetry?.disk_io.reduce((acc, d) => acc + d.readBytesPerSec, 0) ?? 0;
+    agentTelemetry?.disk_io.reduce((acc, d) => acc + d.readBytesPerSec, 0) ??
+    latestHistoryPoint?.diskReadBytesPerSec ??
+    0;
   const totalDiskWriteRate =
-    agentTelemetry?.disk_io.reduce((acc, d) => acc + d.writeBytesPerSec, 0) ?? 0;
+    agentTelemetry?.disk_io.reduce((acc, d) => acc + d.writeBytesPerSec, 0) ??
+    latestHistoryPoint?.diskWriteBytesPerSec ??
+    0;
 
   return (
     <section>
@@ -644,6 +671,12 @@ export default function ServerOverviewPage() {
         <Link href={`/servers/${server.id}/services`} className="btn-link secondary btn-sm">
           Services
         </Link>
+        <Link href={`/servers/${server.id}/websites`} className="btn-link secondary btn-sm">
+          Websites
+        </Link>
+        <Link href={`/servers/${server.id}/containers`} className="btn-link secondary btn-sm">
+          Containers
+        </Link>
         <Link href={`/servers/${server.id}/packages`} className="btn-link secondary btn-sm">
           Packages
         </Link>
@@ -708,9 +741,13 @@ export default function ServerOverviewPage() {
         <div className="error-state">
           Server marked offline after {polling.consecutive_failures} consecutive missed intervals /
           failed polls.
+          {polling.last_failure_reason ? ` Reason: ${polling.last_failure_reason}.` : ''}
           {polling.last_failure_at
             ? ` Last failure: ${new Date(polling.last_failure_at).toLocaleString()}.`
-            : ''}
+            : ''}{' '}
+          Check that the host is reachable on SSH and has valid credentials assigned (via{' '}
+          <Link href="/servers">Servers → Edit Server</Link> or <strong>Test connection</strong>{' '}
+          above).
         </div>
       )}
 
@@ -1056,6 +1093,30 @@ export default function ServerOverviewPage() {
         </button>
         <button
           role="tab"
+          aria-selected={activeTab === 'containers'}
+          className={`tab-button ${activeTab === 'containers' ? 'active' : ''}`}
+          onClick={() => setActiveTab('containers')}
+        >
+          Containers
+        </button>
+        <button
+          role="tab"
+          aria-selected={activeTab === 'websites'}
+          className={`tab-button ${activeTab === 'websites' ? 'active' : ''}`}
+          onClick={() => setActiveTab('websites')}
+        >
+          Websites
+        </button>
+        <button
+          role="tab"
+          aria-selected={activeTab === 'endpoints'}
+          className={`tab-button ${activeTab === 'endpoints' ? 'active' : ''}`}
+          onClick={() => setActiveTab('endpoints')}
+        >
+          Endpoint Checks
+        </button>
+        <button
+          role="tab"
           aria-selected={activeTab === 'security'}
           className={`tab-button ${activeTab === 'security' ? 'active' : ''}`}
           onClick={() => setActiveTab('security')}
@@ -1161,6 +1222,12 @@ export default function ServerOverviewPage() {
       )}
 
       {activeTab === 'services' && <ServerServicesPanel serverId={server.id} />}
+
+      {activeTab === 'websites' && <ServerWebsitesPanel serverId={server.id} />}
+
+      {activeTab === 'containers' && <ServerContainersPanel serverId={server.id} />}
+
+      {activeTab === 'endpoints' && <ServerEndpointsPanel serverId={server.id} />}
 
       {activeTab === 'logs' && <ServerLogsPanel serverId={server.id} />}
 

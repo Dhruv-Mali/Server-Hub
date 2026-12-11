@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState, type DragEvent } from 'react';
 import { ServerImportDialog } from '../../components/server-import-dialog';
 import { apiFetch } from '../../src/api';
+import { isInteractiveClickTarget } from '../../src/dom';
 import { usePermission } from '../../src/usePermission';
 
 type GroupItem = {
@@ -292,25 +293,38 @@ export default function ServersPage() {
               category: body.category || null,
             }),
           });
-      const credential =
+      const credName = `${body.name} SSH`;
+      const oldCredName = editing ? `${editing.name} SSH` : null;
+      const existingCreds = await apiFetch<Array<{ id: string; name: string }>>(
+        '/credentials',
+      ).catch(() => []);
+      const matchedCred =
+        existingCreds.find((c) => c.name === credName) ??
+        (oldCredName ? existingCreds.find((c) => c.name === oldCredName) : undefined);
+
+      const credPayload =
         body.auth.type === 'password'
-          ? await apiFetch<{ id: string }>('/credentials', {
-              method: 'POST',
-              body: JSON.stringify({
-                name: `${body.name} SSH`,
-                type: 'password',
-                password: body.auth.password,
-              }),
-            })
-          : await apiFetch<{ id: string }>('/credentials', {
-              method: 'POST',
-              body: JSON.stringify({
-                name: `${body.name} SSH`,
-                type: 'private_key',
-                privateKey: body.auth.privateKey,
-                passphrase: body.auth.passphrase,
-              }),
-            });
+          ? {
+              name: credName,
+              type: 'password' as const,
+              password: body.auth.password,
+            }
+          : {
+              name: credName,
+              type: 'private_key' as const,
+              privateKey: body.auth.privateKey,
+              passphrase: body.auth.passphrase,
+            };
+
+      const credential = matchedCred
+        ? await apiFetch<{ id: string }>(`/credentials/${matchedCred.id}`, {
+            method: 'PUT',
+            body: JSON.stringify(credPayload),
+          })
+        : await apiFetch<{ id: string }>('/credentials', {
+            method: 'POST',
+            body: JSON.stringify(credPayload),
+          });
       await apiFetch(`/credentials/${credential.id}/servers/${server.id}`, { method: 'PUT' });
       await apiFetch<TestResult>('/servers/test-connection', {
         method: 'POST',
@@ -951,6 +965,11 @@ export default function ServersPage() {
                       className="sub-server-card"
                       draggable={canWrite}
                       onDragStart={(e) => handleRowDragStart(e, server.id)}
+                      onClick={(e) => {
+                        if (!isInteractiveClickTarget(e.target)) {
+                          router.push(`/servers/${server.id}/overview`);
+                        }
+                      }}
                     >
                       <div
                         style={{
@@ -1119,6 +1138,12 @@ export default function ServersPage() {
                             {canWrite && <option value="action:edit">Edit Server</option>}
                             <option value={`/servers/${server.id}/files`}>Files (SFTP)</option>
                             <option value={`/servers/${server.id}/services`}>Services</option>
+                            <option value={`/servers/${server.id}/websites`}>
+                              Hosted Websites
+                            </option>
+                            <option value={`/servers/${server.id}/containers`}>
+                              Docker Containers
+                            </option>
                             <option value={`/servers/${server.id}/packages`}>Packages</option>
                             <option value={`/servers/${server.id}/network`}>
                               Network &amp; Firewall
@@ -1184,7 +1209,13 @@ export default function ServersPage() {
                       <tr
                         key={server.id}
                         draggable={canWrite}
+                        style={{ cursor: 'pointer' }}
                         onDragStart={(e) => handleRowDragStart(e, server.id)}
+                        onClick={(e) => {
+                          if (!isInteractiveClickTarget(e.target)) {
+                            router.push(`/servers/${server.id}/overview`);
+                          }
+                        }}
                       >
                         {canWrite && (
                           <td>
@@ -1271,6 +1302,12 @@ export default function ServersPage() {
                             <option value={`/servers/${server.id}/logs`}>System Logs</option>
                             <option value={`/servers/${server.id}/files`}>Files (SFTP)</option>
                             <option value={`/servers/${server.id}/services`}>Services</option>
+                            <option value={`/servers/${server.id}/websites`}>
+                              Hosted Websites
+                            </option>
+                            <option value={`/servers/${server.id}/containers`}>
+                              Docker Containers
+                            </option>
                             <option value={`/servers/${server.id}/packages`}>Packages</option>
                             <option value={`/servers/${server.id}/network`}>
                               Network &amp; Firewall

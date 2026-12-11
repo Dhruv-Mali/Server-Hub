@@ -725,11 +725,12 @@ export function registerAgentIngestRoutes(
       );
 
       await client.query(
-        `INSERT INTO server_poll_failures (tenant_id, server_id, consecutive_failures, last_success_at)
-           VALUES ($1, $2, 0, now())
+        `INSERT INTO server_poll_failures (tenant_id, server_id, consecutive_failures, last_success_at, last_failure_reason)
+           VALUES ($1, $2, 0, now(), NULL)
            ON CONFLICT (tenant_id, server_id) DO UPDATE SET
             consecutive_failures = 0,
             last_success_at = now(),
+            last_failure_reason = NULL,
             last_failure_at = server_poll_failures.last_failure_at`,
         [auth.tenantId, auth.serverId],
       );

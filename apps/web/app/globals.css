@@ -1676,6 +1676,7 @@ td input[type='checkbox'] {
   border-radius: 14px;
   border: 1px solid var(--border);
   background: var(--panel);
+  cursor: pointer;
   transition:
     border-color 0.15s ease,
     box-shadow 0.15s ease,
@@ -1739,10 +1740,16 @@ td input[type='checkbox'] {
   border-radius: 14px;
   border: 1px solid var(--border);
   background: var(--panel);
-  transition: border-color 0.15s ease;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    transform 0.15s ease;
 }
 .sub-monitor-card:hover {
-  border-color: var(--border-strong);
+  border-color: color-mix(in srgb, var(--primary) 50%, var(--border));
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
 }
 .sub-metric-row {
   display: grid;

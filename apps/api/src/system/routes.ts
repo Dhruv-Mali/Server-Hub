@@ -9,6 +9,10 @@ import { createSshCommandRunner, defaultSshCommandRunner, type SshCommandRunner 
 import {
   CommandValidationError,
   DESTRUCTIVE_SERVICE_ACTIONS,
+  buildCustomServiceActionCommand,
+  buildCustomServiceDefinition,
+  buildCustomServiceDiscoveryCommand,
+  buildCustomServiceProbeCommand,
   buildProcessKillCommand,
   buildProcessListCommand,
   buildServiceActionCommand,
@@ -16,6 +20,8 @@ import {
   buildServiceLogsCommand,
   buildServiceStatusCommand,
   buildSystemLogsCommand,
+  parseCustomServiceDiscoveryOutput,
+  parseCustomServiceProbeOutput,
   parseProcessListOutput,
   parseServiceListOutput,
   parseServiceStatusOutput,
@@ -53,6 +59,23 @@ function handleCommandError(error: unknown, reply: FastifyReply) {
       ? err.statusCode
       : 500;
   return reply.status(statusCode).send({ error: err?.message || 'Remote command failed' });
+}
+
+export function resolveSudoStdinProvider(sudoPassword?: string, useSshPasswordForSudo?: boolean) {
+  if (sudoPassword) {
+    return `${sudoPassword}\n`;
+  }
+  if (useSshPasswordForSudo) {
+    return (auth: { type: string; password?: string }) => {
+      if (auth.type !== 'password' || !auth.password) {
+        throw new CommandValidationError(
+          'This server uses an SSH key; enter a sudo password manually.',
+        );
+      }
+      return `${auth.password}\n`;
+    };
+  }
+  return undefined;
 }
 
 export function registerSystemRoutes(
@@ -252,8 +275,12 @@ export function registerSystemRoutes(
         .object({
           confirmCritical: z.boolean().optional(),
           confirmService: z.string().optional(),
+          sudoPassword: z.string().min(1).max(512).optional(),
+          useSshPasswordForSudo: z.boolean().optional(),
         })
         .parse(request.body ?? {});
+
+      const wantsStdinSudo = Boolean(body.sudoPassword || body.useSshPasswordForSudo);
 
       let service: ReturnType<typeof validateServiceName>;
       let action: ServiceAction;
@@ -261,7 +288,7 @@ export function registerSystemRoutes(
       try {
         service = validateServiceName(params.name);
         action = validateServiceAction(params.action);
-        built = buildServiceActionCommand(action, params.name);
+        built = buildServiceActionCommand(action, params.name, wantsStdinSudo);
       } catch (error) {
         return handleCommandError(error, reply);
       }
@@ -285,7 +312,18 @@ export function registerSystemRoutes(
       if (!server) return reply.status(404).send({ error: 'Server not found' });
 
       try {
-        const actionRes = await runCommand(server, built.command);
+        const stdinProvider = resolveSudoStdinProvider(
+          body.sudoPassword,
+          body.useSshPasswordForSudo,
+        );
+
+        const actionRes = await runCommand(
+          server,
+          built.command,
+          undefined,
+          undefined,
+          stdinProvider,
+        );
         if (actionRes.exitCode !== 0) {
           await appendAuditLog(pool, {
             tenantId: user.tenantId,
@@ -472,6 +510,317 @@ export function registerSystemRoutes(
         }).catch(() => undefined);
 
         return reply.send({ ok: true, pid: built.pid, signal: built.signal });
+      } catch (error) {
+        return handleCommandError(error, reply);
+      }
+    },
+  );
+
+  // List custom / path-based services for a server with live process probe status
+  app.get(
+    '/servers/:id/custom-services',
+    { preHandler: [permissionsGuard(pool, 'servers.read'), serverAccessGuard(pool)] },
+    async (request, reply) => {
+      const user = request.serverAuth!;
+      const params = z.object({ id: z.string().uuid() }).parse(request.params);
+
+      const server = await loadServer(pool, user.tenantId, params.id);
+      if (!server) return reply.status(404).send({ error: 'Server not found' });
+
+      const rowsRes = await pool.query(
+        `SELECT id, name, service_type, install_path, start_command, stop_command, status_pattern, use_sudo, created_at, updated_at
+         FROM server_custom_services
+         WHERE tenant_id = $1 AND server_id = $2
+         ORDER BY name ASC`,
+        [user.tenantId, params.id],
+      );
+      const rows = rowsRes.rows as Array<{
+        id: string;
+        name: string;
+        service_type: string;
+        install_path: string;
+        start_command: string;
+        stop_command: string;
+        status_pattern: string;
+        use_sudo: boolean;
+        created_at: string;
+        updated_at: string;
+      }>;
+
+      let statusMap = new Map<string, { running: boolean; pids: number[] }>();
+      let probeAvailable = true;
+      if (rows.length > 0) {
+        try {
+          const res = await runCommand(server, buildCustomServiceProbeCommand());
+          statusMap = parseCustomServiceProbeOutput(
+            res.stdout,
+            rows.map((r) => ({ id: r.id, statusPattern: r.status_pattern })),
+          );
+        } catch {
+          probeAvailable = false;
+        }
+      }
+
+      return reply.send({
+        probeAvailable,
+        services: rows.map((r) => {
+          const st = statusMap.get(r.id);
+          return {
+            id: r.id,
+            name: r.name,
+            serviceType: r.service_type,
+            installPath: r.install_path,
+            startCommand: r.start_command,
+            stopCommand: r.stop_command,
+            statusPattern: r.status_pattern,
+            useSudo: r.use_sudo,
+            running: probeAvailable ? Boolean(st?.running) : null,
+            pids: st?.pids ?? [],
+            updatedAt: r.updated_at,
+          };
+        }),
+        fetchedAt: new Date().toISOString(),
+      });
+    },
+  );
+
+  // Auto-discover custom-installed Tomcat / Solr / init.d services on the target server
+  app.post(
+    '/servers/:id/custom-services/discover',
+    { preHandler: [permissionsGuard(pool, 'servers.read'), serverAccessGuard(pool)] },
+    async (request, reply) => {
+      const user = request.serverAuth!;
+      const params = z.object({ id: z.string().uuid() }).parse(request.params);
+
+      const server = await loadServer(pool, user.tenantId, params.id);
+      if (!server) return reply.status(404).send({ error: 'Server not found' });
+
+      try {
+        const res = await runCommand(server, buildCustomServiceDiscoveryCommand(), 20_000);
+        const suggestions = parseCustomServiceDiscoveryOutput(res.stdout);
+        return reply.send({ suggestions, fetchedAt: new Date().toISOString() });
+      } catch (error) {
+        return handleCommandError(error, reply);
+      }
+    },
+  );
+
+  // Register a custom path-based service on a server
+  app.post(
+    '/servers/:id/custom-services',
+    { preHandler: [permissionsGuard(pool, 'services.manage'), serverAccessGuard(pool)] },
+    async (request, reply) => {
+      const user = request.serverAuth!;
+      const params = z.object({ id: z.string().uuid() }).parse(request.params);
+      const rawBody = z
+        .object({
+          name: z.string(),
+          serviceType: z.string().optional(),
+          installPath: z.string().optional(),
+          startCommand: z.string().optional(),
+          stopCommand: z.string().optional(),
+          statusPattern: z.string().optional(),
+          useSudo: z.boolean().optional(),
+        })
+        .parse(request.body ?? {});
+
+      let def: ReturnType<typeof buildCustomServiceDefinition>;
+      try {
+        def = buildCustomServiceDefinition(rawBody);
+      } catch (error) {
+        return handleCommandError(error, reply);
+      }
+
+      const server = await loadServer(pool, user.tenantId, params.id);
+      if (!server) return reply.status(404).send({ error: 'Server not found' });
+
+      const inserted = await pool.query(
+        `INSERT INTO server_custom_services
+           (tenant_id, server_id, name, service_type, install_path, start_command, stop_command, status_pattern, use_sudo)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         RETURNING id, name, service_type, install_path, start_command, stop_command, status_pattern, use_sudo, created_at, updated_at`,
+        [
+          user.tenantId,
+          params.id,
+          def.name,
+          def.serviceType,
+          def.installPath,
+          def.startCommand,
+          def.stopCommand,
+          def.statusPattern,
+          def.useSudo,
+        ],
+      );
+      const row = inserted.rows[0] as Record<string, unknown>;
+
+      await appendAuditLog(pool, {
+        tenantId: user.tenantId,
+        actorId: user.id,
+        action: 'custom_services.create',
+        resourceType: 'custom_service',
+        resourceId: `${params.id}:${String(row.id)}`,
+        metadata: {
+          serverId: params.id,
+          name: def.name,
+          serviceType: def.serviceType,
+          installPath: def.installPath,
+          status: 201,
+        },
+      }).catch(() => undefined);
+
+      return reply.status(201).send({
+        id: row.id,
+        name: row.name,
+        serviceType: row.service_type,
+        installPath: row.install_path,
+        startCommand: row.start_command,
+        stopCommand: row.stop_command,
+        statusPattern: row.status_pattern,
+        useSudo: row.use_sudo,
+      });
+    },
+  );
+
+  // Remove a custom service entry
+  app.delete(
+    '/servers/:id/custom-services/:customId',
+    { preHandler: [permissionsGuard(pool, 'services.manage'), serverAccessGuard(pool)] },
+    async (request, reply) => {
+      const user = request.serverAuth!;
+      const params = z
+        .object({ id: z.string().uuid(), customId: z.string().uuid() })
+        .parse(request.params);
+
+      const deleted = await pool.query(
+        `DELETE FROM server_custom_services
+         WHERE tenant_id = $1 AND server_id = $2 AND id = $3
+         RETURNING id, name`,
+        [user.tenantId, params.id, params.customId],
+      );
+      if (!deleted.rows[0]) {
+        return reply.status(404).send({ error: 'Custom service not found' });
+      }
+
+      await appendAuditLog(pool, {
+        tenantId: user.tenantId,
+        actorId: user.id,
+        action: 'custom_services.delete',
+        resourceType: 'custom_service',
+        resourceId: `${params.id}:${params.customId}`,
+        metadata: { serverId: params.id, name: deleted.rows[0].name, status: 200 },
+      }).catch(() => undefined);
+
+      return reply.send({ ok: true });
+    },
+  );
+
+  // Start, stop, or restart a custom path-based service
+  app.post(
+    '/servers/:id/custom-services/:customId/:action',
+    { preHandler: [permissionsGuard(pool, 'services.manage'), serverAccessGuard(pool)] },
+    async (request, reply) => {
+      const user = request.serverAuth!;
+      const params = z
+        .object({ id: z.string().uuid(), customId: z.string().uuid(), action: z.string() })
+        .parse(request.params);
+      const body = z
+        .object({
+          sudoPassword: z.string().min(1).max(512).optional(),
+          useSshPasswordForSudo: z.boolean().optional(),
+        })
+        .parse(request.body ?? {});
+
+      const svcRes = await pool.query(
+        `SELECT id, name, service_type, install_path, start_command, stop_command, status_pattern, use_sudo
+         FROM server_custom_services
+         WHERE tenant_id = $1 AND server_id = $2 AND id = $3
+         LIMIT 1`,
+        [user.tenantId, params.id, params.customId],
+      );
+      const svc = svcRes.rows[0] as
+        | {
+            id: string;
+            name: string;
+            start_command: string;
+            stop_command: string;
+            status_pattern: string;
+            use_sudo: boolean;
+          }
+        | undefined;
+      if (!svc) return reply.status(404).send({ error: 'Custom service not found' });
+
+      const wantsStdinSudo = Boolean(body.sudoPassword || body.useSshPasswordForSudo);
+      let built: ReturnType<typeof buildCustomServiceActionCommand>;
+      try {
+        built = buildCustomServiceActionCommand(
+          {
+            startCommand: svc.start_command,
+            stopCommand: svc.stop_command,
+            useSudo: svc.use_sudo,
+          },
+          params.action,
+          wantsStdinSudo,
+        );
+      } catch (error) {
+        return handleCommandError(error, reply);
+      }
+
+      const server = await loadServer(pool, user.tenantId, params.id);
+      if (!server) return reply.status(404).send({ error: 'Server not found' });
+
+      try {
+        const stdinProvider = svc.use_sudo
+          ? resolveSudoStdinProvider(body.sudoPassword, body.useSshPasswordForSudo)
+          : undefined;
+        const actionRes = await runCommand(server, built.command, 30_000, undefined, stdinProvider);
+        if (actionRes.exitCode !== 0) {
+          await appendAuditLog(pool, {
+            tenantId: user.tenantId,
+            actorId: user.id,
+            action: `custom_services.${built.action}`,
+            resourceType: 'custom_service',
+            resourceId: `${params.id}:${svc.id}`,
+            metadata: {
+              serverId: params.id,
+              name: svc.name,
+              action: built.action,
+              exitCode: actionRes.exitCode,
+              stderr: actionRes.stderr.trim(),
+              status: 502,
+            },
+          }).catch(() => undefined);
+
+          return reply.status(502).send({
+            error:
+              actionRes.stderr.trim() ||
+              actionRes.stdout.trim() ||
+              `Failed to ${built.action} ${svc.name}`,
+            code: 'remote_command_failed',
+            exitCode: actionRes.exitCode,
+          });
+        }
+
+        await appendAuditLog(pool, {
+          tenantId: user.tenantId,
+          actorId: user.id,
+          action: `custom_services.${built.action}`,
+          resourceType: 'custom_service',
+          resourceId: `${params.id}:${svc.id}`,
+          metadata: {
+            serverId: params.id,
+            name: svc.name,
+            action: built.action,
+            status: 200,
+          },
+        }).catch(() => undefined);
+
+        return reply.send({
+          ok: true,
+          id: svc.id,
+          name: svc.name,
+          action: built.action,
+          output: (actionRes.stdout || actionRes.stderr).trim(),
+        });
       } catch (error) {
         return handleCommandError(error, reply);
       }

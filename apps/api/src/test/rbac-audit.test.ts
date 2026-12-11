@@ -4,6 +4,7 @@ import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import type { Pool } from 'pg';
 import { permissionsGuard, serverAccessGuard } from '../rbac/guard.js';
+import { registerManagementRoutes } from '../management/routes.js';
 import { DEFAULT_ROLE_MATRIX } from '@serverhub/shared';
 
 const tenantId = '00000000-0000-4000-8000-000000000010';
@@ -46,6 +47,8 @@ describe('RBAC role matrix', () => {
     ]);
     expect(DEFAULT_ROLE_MATRIX.Operator).not.toContain('users.write');
     expect(DEFAULT_ROLE_MATRIX['Server Administrator']).not.toContain('users.write');
+    expect(DEFAULT_ROLE_MATRIX.Administrator).not.toContain('users.write');
+    expect(DEFAULT_ROLE_MATRIX['Super Administrator']).toContain('users.write');
     expect(DEFAULT_ROLE_MATRIX.Administrator).not.toContain('audit.write');
   });
 
@@ -79,6 +82,71 @@ describe('RBAC role matrix', () => {
       url: '/server/00000000-0000-4000-8000-000000000099',
     });
     expect(deniedServer.statusCode).toBe(403);
+    await app.close();
+  });
+
+  it('restricts user creation and users.write role assignment strictly to Super Administrator', async () => {
+    const app = Fastify();
+    await app.register(cookie);
+    let currentRole = 'Administrator';
+    const mockMgmtPool = {
+      query: async (sql: string, params: unknown[] = []) => {
+        if (sql.includes('SELECT DISTINCT p.name')) {
+          if (currentRole === 'CustomWithWrite') {
+            return { rows: [{ name: 'users.write' }, { name: 'roles.write' }] };
+          }
+          const permissions = DEFAULT_ROLE_MATRIX[currentRole] ?? [];
+          return { rows: permissions.map((name) => ({ name })) };
+        }
+        if (sql.includes("r.name = 'Super Administrator'")) {
+          return { rows: [{ allowed: currentRole === 'Super Administrator' }] };
+        }
+        if (sql.includes('INSERT INTO users')) {
+          return { rows: [{ id: '00000000-0000-4000-8000-000000000077' }] };
+        }
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
+          return { rows: [] };
+        }
+        return { rows: [], rowCount: 0, params };
+      },
+    } as unknown as Pool;
+
+    app.addHook('preHandler', async (request) => {
+      request.serverAuth = {
+        id: '00000000-0000-4000-8000-000000000001',
+        tenantId,
+        email: 'actor@serverhub.local',
+      };
+    });
+    registerManagementRoutes(app, mockMgmtPool);
+
+    const payload = {
+      email: 'newuser@serverhub.local',
+      displayName: 'New User',
+      password: 'StrongPassword123!',
+    };
+
+    currentRole = 'Administrator';
+    const adminRes = await app.inject({ method: 'POST', url: '/users', payload });
+    expect(adminRes.statusCode).toBe(403);
+
+    currentRole = 'CustomWithWrite';
+    const customRes = await app.inject({ method: 'POST', url: '/users', payload });
+    expect(customRes.statusCode).toBe(403);
+    expect(customRes.json().code).toBe('super_admin_required');
+
+    currentRole = 'Administrator';
+    const roleAssignRes = await app.inject({
+      method: 'POST',
+      url: '/roles',
+      payload: { name: 'SubAdmin', permissionNames: ['users.write'] },
+    });
+    expect(roleAssignRes.statusCode).toBe(403);
+
+    currentRole = 'Super Administrator';
+    const superRes = await app.inject({ method: 'POST', url: '/users', payload });
+    expect(superRes.statusCode).toBe(201);
+
     await app.close();
   });
 

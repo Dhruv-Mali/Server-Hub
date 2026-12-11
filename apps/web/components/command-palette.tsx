@@ -231,6 +231,22 @@ export function CommandPalette({
         href: `/servers/${s.id}/services`,
         keywords: `${baseKeywords} services systemd processes`,
       });
+      serverEntries.push({
+        id: `srv-websites-${s.id}`,
+        group: 'Servers',
+        title: `${s.name} — Hosted Websites`,
+        subtitle: `View Nginx, Apache, Tomcat sites and ports on ${s.hostname}`,
+        href: `/servers/${s.id}/websites`,
+        keywords: `${baseKeywords} websites domains vhosts nginx apache tomcat`,
+      });
+      serverEntries.push({
+        id: `srv-containers-${s.id}`,
+        group: 'Servers',
+        title: `${s.name} — Docker Containers`,
+        subtitle: `Inspect and control containers on ${s.hostname}`,
+        href: `/servers/${s.id}/containers`,
+        keywords: `${baseKeywords} docker containers compose`,
+      });
     }
 
     const navEntries: PaletteEntry[] = STATIC_PAGES.map((p) => ({

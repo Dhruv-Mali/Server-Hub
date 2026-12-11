@@ -8,15 +8,17 @@ ServerHub is a pnpm/Turborepo TypeScript monorepo containing the API, worker, we
 - pnpm 9+
 - Docker with Compose v2
 
-## Start the stack
+## Start the stack (One Command)
+
+Make sure **Docker Desktop** is running, then run this single command inside the `ServerHub` folder:
 
 ```powershell
-corepack enable
-pnpm install
-Copy-Item .env.example .env
-pnpm build
-docker compose up --build
+pnpm start
 ```
+
+This automatically starts `postgres`, `redis`, `prometheus`, and `vault`, builds `@serverhub/shared`, runs pending database migrations, and launches **Web** (`http://localhost:3000`), **API** (`http://localhost:3001`), and **Worker** together in one window.
+
+_(First-time setup only: run `corepack enable`, `pnpm install`, `Copy-Item .env.example .env`, and `pnpm db:seed` once before `pnpm start`.)_
 
 Services:
 

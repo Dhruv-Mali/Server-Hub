@@ -72,7 +72,7 @@ export function TerminalPane({
     pasteClipboard: async () => {
       if (typeof globalThis.navigator?.clipboard?.readText === 'function') {
         const text = await globalThis.navigator.clipboard.readText();
-        if (text) sendInput(text);
+        if (text) termRef.current?.paste(text);
         termRef.current?.focus();
       }
     },
@@ -248,17 +248,25 @@ export function TerminalPane({
       term.attachCustomKeyEventHandler((ev) => {
         if (ev.type !== 'keydown') return true;
         const key = ev.key.toLowerCase();
-        const isCopy = (ev.ctrlKey && ev.shiftKey && key === 'c') || (ev.metaKey && key === 'c');
-        if (isCopy && term?.hasSelection()) {
+        const hasSelection = Boolean(term?.hasSelection());
+        const isExplicitCopy = ev.ctrlKey && ev.shiftKey && key === 'c';
+        const isPlainCopyWithSelection =
+          (ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && key === 'c' && hasSelection;
+        if ((isExplicitCopy || isPlainCopyWithSelection) && hasSelection && term) {
+          ev.preventDefault();
           void globalThis.navigator?.clipboard?.writeText(term.getSelection());
+          term.clearSelection();
           return false;
         }
-        const isPaste =
-          (ev.ctrlKey && ev.shiftKey && key === 'v') || ((ev.ctrlKey || ev.metaKey) && key === 'v');
-        if (isPaste && typeof globalThis.navigator?.clipboard?.readText === 'function') {
-          void globalThis.navigator.clipboard.readText().then((txt) => {
-            if (txt) sendInput(txt);
-          });
+        // Let native browser paste handle Ctrl+V / Cmd+V once (avoids double-paste),
+        // while handling Ctrl+Shift+V manually via term.paste() with preventDefault().
+        if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && key === 'v') {
+          if (ev.shiftKey && typeof globalThis.navigator?.clipboard?.readText === 'function') {
+            ev.preventDefault();
+            void globalThis.navigator.clipboard.readText().then((txt) => {
+              if (txt) term?.paste(txt);
+            });
+          }
           return false;
         }
         return true;

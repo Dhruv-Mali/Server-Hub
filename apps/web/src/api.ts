@@ -22,6 +22,7 @@ export interface AuthMeResponse {
   tenantStatus: string;
   isPlatformAdmin: boolean;
   totpEnabled?: boolean;
+  roles?: string[];
   permissions: string[];
 }
 

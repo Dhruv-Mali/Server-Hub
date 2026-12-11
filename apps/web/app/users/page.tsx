@@ -15,9 +15,10 @@ type UserRow = {
 };
 
 export default function UsersPage() {
-  const { loading: authLoading, authenticated, hasPermission } = useAuth();
+  const { loading: authLoading, authenticated, user, hasPermission } = useAuth();
   const canRead = hasPermission('users.read');
-  const canWrite = hasPermission('users.write');
+  const isSuperAdmin = user?.roles ? user.roles.includes('Super Administrator') : true;
+  const canWrite = hasPermission('users.write') && isSuperAdmin;
   const canReadRoles = hasPermission('roles.read');
 
   const [rows, setRows] = useState<UserRow[]>([]);
