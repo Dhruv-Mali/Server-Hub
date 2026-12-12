@@ -188,4 +188,24 @@ describe('CredentialsService envelope encryption', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('reports an actionable 503 error when Vault KMS is unreachable', async () => {
+    const networkErr = Object.assign(new TypeError('fetch failed'), {
+      cause: new Error('connect ECONNREFUSED 127.0.0.1:8200'),
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw networkErr;
+      }),
+    );
+    try {
+      const kms = new VaultTransitKms('http://127.0.0.1:8200', 'token', 'serverhub-credentials');
+      await expect(kms.wrap(Buffer.from('1234'))).rejects.toThrow(
+        /Cannot reach Vault KMS at http:\/\/127\.0\.0\.1:8200.*ECONNREFUSED/i,
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

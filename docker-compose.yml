@@ -44,7 +44,8 @@ services:
 
   vault:
     image: hashicorp/vault:1.18
-    command: ['server', '-config=/vault/config/vault.hcl']
+    # docker-entrypoint.sh automatically passes -config=/vault/config for `server`
+    command: ['server']
     ports:
       - '8200:8200'
     volumes:

@@ -29,12 +29,31 @@ export class VaultTransitKms implements KmsInterface {
     readonly keyName = 'serverhub-credentials',
   ) {}
 
+  private async fetchVault(path: string, init: RequestInit): Promise<Response> {
+    try {
+      return await fetch(`${this.address}/v1/${path}`, {
+        ...init,
+        signal: AbortSignal.timeout(10_000),
+      });
+    } catch (error) {
+      const causeMsg =
+        error && typeof error === 'object' && 'cause' in error && error.cause instanceof Error
+          ? error.cause.message
+          : error instanceof Error
+            ? error.message
+            : 'network error';
+      throw new KmsHttpError(
+        503,
+        `Cannot reach Vault KMS at ${this.address} (${causeMsg}). Ensure Vault is running and unsealed.`,
+      );
+    }
+  }
+
   private async post(path: string, body: Record<string, unknown>) {
-    const response = await fetch(`${this.address}/v1/${path}`, {
+    const response = await this.fetchVault(path, {
       method: 'POST',
       headers: { 'X-Vault-Token': this.token, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(10_000),
     });
     if (!response.ok) {
       let detail = '';
@@ -97,13 +116,9 @@ export class VaultTransitKms implements KmsInterface {
 
   async rotateKey(): Promise<{ keyName: string; keyVersion: number }> {
     const data = await this.post(`transit/keys/${encodeURIComponent(this.keyName)}/rotate`, {});
-    const versions = await fetch(
-      `${this.address}/v1/transit/keys/${encodeURIComponent(this.keyName)}`,
-      {
-        headers: { 'X-Vault-Token': this.token },
-        signal: AbortSignal.timeout(10_000),
-      },
-    );
+    const versions = await this.fetchVault(`transit/keys/${encodeURIComponent(this.keyName)}`, {
+      headers: { 'X-Vault-Token': this.token },
+    });
     if (!versions.ok) throw new Error(`KMS key lookup failed (${versions.status})`);
     const body = (await versions.json()) as { data?: { latest_version?: number } };
     const keyVersion = body.data?.latest_version ?? data?.latest_version ?? 1;
@@ -112,20 +127,18 @@ export class VaultTransitKms implements KmsInterface {
 
   async ensureKey() {
     const createKey = () =>
-      fetch(`${this.address}/v1/transit/keys/${encodeURIComponent(this.keyName)}`, {
+      this.fetchVault(`transit/keys/${encodeURIComponent(this.keyName)}`, {
         method: 'POST',
         headers: { 'X-Vault-Token': this.token, 'Content-Type': 'application/json' },
         body: JSON.stringify({ type: 'aes256-gcm96' }),
-        signal: AbortSignal.timeout(10_000),
       });
 
     let response = await createKey();
     if (response.status === 404) {
-      const mount = await fetch(`${this.address}/v1/sys/mounts/transit`, {
+      const mount = await this.fetchVault('sys/mounts/transit', {
         method: 'POST',
         headers: { 'X-Vault-Token': this.token, 'Content-Type': 'application/json' },
         body: JSON.stringify({ type: 'transit' }),
-        signal: AbortSignal.timeout(10_000),
       });
       if (!mount.ok && mount.status !== 204 && mount.status !== 400) {
         throw new Error(`Unable to enable Vault transit mount (${mount.status})`);
