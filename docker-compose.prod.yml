@@ -54,7 +54,10 @@ services:
       - prometheus-data:/prometheus
 
   api:
-    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER is required}/serverhub-api:${IMAGE_TAG:-latest}
+    image: ghcr.io/${GHCR_OWNER:-local}/serverhub-api:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
     restart: unless-stopped
     env_file:
       - path: .env.production
@@ -72,7 +75,7 @@ services:
       TRUST_PROXY: 'true'
       CSRF_ENABLED: 'true'
       TMPDIR: /tmp/serverhub-work
-      ANSIBLE_RUNNER_IMAGE: ghcr.io/${GHCR_OWNER}/serverhub-ansible-runner:${IMAGE_TAG:-latest}
+      ANSIBLE_RUNNER_IMAGE: ghcr.io/${GHCR_OWNER:-local}/serverhub-ansible-runner:${IMAGE_TAG:-latest}
     ports:
       - '${API_BIND_PORT:-127.0.0.1:3001}:3001'
       - '3443:3443'
@@ -99,7 +102,10 @@ services:
       retries: 15
 
   worker:
-    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER is required}/serverhub-worker:${IMAGE_TAG:-latest}
+    image: ghcr.io/${GHCR_OWNER:-local}/serverhub-worker:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile
     restart: unless-stopped
     env_file:
       - path: .env.production
@@ -120,7 +126,12 @@ services:
         condition: service_healthy
 
   web:
-    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER is required}/serverhub-web:${IMAGE_TAG:-latest}
+    image: ghcr.io/${GHCR_OWNER:-local}/serverhub-web:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3001}
     restart: unless-stopped
     environment:
       NODE_ENV: production
